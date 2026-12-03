@@ -1,0 +1,314 @@
+---
+title: "Data Cleaning"
+author: "Cheyenne Erickson"
+date: "2026-12-03"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+# my packages
+```
+
+# Summary
+
+## Changes Made
+
+- Converted season_type to an unordered factor, labeling 2 = Regular and 3 = Postseason.
+
+- Converted all "true" or "false" variables (previously character type) into unordered factors. Variables include: did_not_play, starter, ejected, active, team_winner
+
+- home_away turned into factor ("home", away")
+
+- athlete_position_name into factor ("Guard", "Forward", "Center")
+
+- game_date into Date type.
+
+## Data Consistency Checks
+
+- Verified that game_date and game_date_time follow consistent formatting throughout the dataset.
+
+- Identified 127 unique game dates and 245 unique athletes.
+
+- Confirmed that each athlete_id consistently maps to one distinct athlete_display_name.
+
+- Confirmed that each team_id consistently maps to one distinct team_display_name.
+
+- No further standardization was deemed necessary for these variables.
+
+- checked for completely duplicated rows or game-player combinations
+
+- checked columns for no variation. ex. always true no matter what
+
+## Missing Values and Findings
+
+- Player performance statistics (1,537 missing each): Investigation indicates that these correspond to players who did not play.
+
+- sc_fg_pct (4,984 missing): Explained by division by zero when no second-chance field goals were attempted. These are undefined percentages rather than data quality issues.
+
+- minutes (1,546 missing): 1,537 correspond to players who did not play, while 9 correspond to players who played but have missing minutes.
+
+- athlete_jersey (11 missing): Identified but not investigated further.
+
+- Blank values (9 blank) were also identified for reason. Reason could be used with some text analysis to see if players were injured. 
+
+- athlete_headshot_href has a URL to the players heashot. 0 missing 566 blank.  Could be sick to use on our dashbaord!!!!!!!!!!!!!!
+
+- some other team marketing/cosmetic values blank like team_logo (URL), team color(HeX), team_alternate_color(Hex), repeat for opponent. See table lower for blank number counts
+
+- no completely duplicated rows or player-game combinations
+
+- ejected = true when player was ejected is ALWAYS false. Cause for suspicion, and we should leave it out of modeling. Season is always 2026, no value leave it out of modeling.
+
+- Two teams TEAM_COOP and TEAM_SPOON belong to same game, July 25, 2026 with game_id = 401857320. data set says its regular season but it seems like special event. We should leave this out of analysis.
+
+- the data set does no seem to have people labeled as "point gaurd" for there position. Maybe these people are under "Forward"?.
+
+## Cleaning Decisions
+
+- Retain observations for players who did not play, as their usefulness depends on our modeling objective. i.e predicting whether to not player plays next game based on x previous games performance.
+
+- Leave undefined sc_fg_pct values as missing rather than replacing them with zero. If sc_fga = 0 then sc_fg_pct will be missing.
+
+- Retain the nine observations with unexplained missing minutes, as their other variables may contain valuable information. We could exclude it with minutes becomes a predictor
+
+- Avoid unnecessary imputation or removal of observations until we determine our modeling objectives.
+
+## Next Steps
+
+- I am always a little warry and have a hard time deciding to get rid of stuff or keep things so i mostly just flagged things here in this summary. If someone wants to make those decisions, I have no problem.
+
+- check cheyenne's work and see if there is anything else that can be done before modeling.
+
+- decide if we want to create a variable for "injured" using some form of text anaysis using the "reason" variable which explains why a player did not play.
+
+- EDA and research questions while keeping in mind potential models. A) build questions around tree and random forest. B) Then we have creative freedom to think of something you want to model, and choose the best method for that. 
+
+# Things to look into on modeling stage
+
+- outliers treatment
+- feature selection
+- standardization
+- missing value removal or imputation
+- encoding cardinality
+- feature engineering like making new ones, averges, injury status
+
+
+# Cheyenne's work begin
+
+okkkk guys I am not the best at this and sometimes im unsure what is okay and what is not but I am going to try my best and document it all.
+
+I am assumimg some more might need to be done once we know what we are modeling.
+
+## Reading Data
+```{r, data-read}
+# okerr lets read in this data shall we 
+wnba_2026 <- read.csv("player_box_2026.csv")
+```
+
+## Summary and looking for NA's
+```{r, data-check1}
+# now we LOOK AT itta
+summary(wnba_2026)
+```
+- noticed lots of n.blank for athlete_headshot_href. 9 for reason.
+
+- season_type is 2 for regular season and 3 for postseason. season is for year and they are all 2026. season_type are categorical so I will **Turn season into a factor not ordered and relabel**.
+
+```{r, data-clean-code}
+# turning season_type into factor
+wnba_2026$season_type <- factor(wnba_2026$season_type,
+                                levels = c(2, 3),
+                                labels = c("Regular", "Postseason"))
+
+```
+
+- dates look normalized. There are 127 unique game dates. multiples come from multiple player records on the same team playing that day OR totally seperate games that went on at the same day
+
+```{r, data-check2}
+# checking if date format is same
+class(wnba_2026$game_date)
+# character type
+unique(wnba_2026$game_date[!grepl("^\\d{4}-\\d{2}-\\d{2}$", wnba_2026$game_date)])
+# all same format!
+
+#lets do the same check for game_date_time
+class(wnba_2026$game_date_time)
+unique(wnba_2026$game_date_time[
+  !grepl("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}[+-]\\d{4}$",
+         wnba_2026$game_date_time)
+  # all good!
+])
+```
+game_date and game_date_time is the same format in the entire data set.
+
+How many unique athlete_id do we have?
+```{r, data_check3}
+length(unique(wnba_2026$athlete_id))
+```
+**245 unique players** in this data set.
+
+Does the althete_id always map to the same athlete_display_name? this could real inconsistencies in the way display name is recorded or a bigger problem - wrong mappings
+```{r, data-check4}
+wnba_2026 %>%
+  group_by(athlete_id) %>%
+  summarise(n_names = n_distinct(athlete_display_name)) %>%
+  filter(n_names > 1)
+
+#any missing?
+sum(is.na(wnba_2026$athlete_id))
+sum(is.na(wnba_2026$athlete_display_name))
+
+#blank?
+sum(trimws(wnba_2026$athlete_display_name) == "", na.rm = TRUE)
+```
+Good news! Each athlete ID maps to exactly one distinct player name, meaning there are no inconsistencies in the ID-to-name mapping and each athlete's display name is consistent across their records. For example, an athlete's name does not appear in first-last format in one record and last-first format in another.
+
+I will do same check for team_id and team_name.
+```{r, data-check5}
+wnba_2026 %>%
+  group_by(team_id) %>%
+  summarise(n_names = n_distinct(team_display_name)) %>%
+  filter(n_names > 1)
+
+#missing?
+sum(is.na(wnba_2026$team_id))
+sum(is.na(wnba_2026$team_display_name))
+
+#blank?
+sum(trimws(wnba_2026$team_display_name) == "", na.rm = TRUE)
+```
+Same deal all good! I think this means the NPSN is on top of their shit. I am going to stop being so meticulous now. I will still look for missing or blank.
+
+```{r, data-check6}
+# looking for missing or blank values
+missing_check <- data.frame(
+  column = names(wnba_2026),
+  missing = sapply(wnba_2026, function(x) sum(is.na(x))),
+  blank = sapply(wnba_2026, function(x) sum(trimws(x) == "", na.rm = TRUE)),
+  row.names = NULL
+)
+
+missing_check
+```
+
+**Missing Values**
+- sc_fg_pct : 4984	
+- field_goals_made:		1537	
+- field_goals_attempted:		1537	
+- three_point_field_goals_made:		1537	
+- three_point_field_goals_attempted:		1537	
+- free_throws_made:		1537	
+- free_throws_attempted:		1537	
+- offensive_rebounds:		1537	
+- defensive_rebounds:		1537
+- minutes:  1546	
+- rebounds		1537	
+- assists:		1537	
+- steals:		1537	
+- blocks:		1537	
+- turnovers:		1537	
+- fouls:		1537	
+- plus_minus:		1537	
+- points:		1537
+- athlete_jersey: 11
+
+I find all of the 1537 to be really sus. If they were different, I would believe that this just means that this action did not occur, but since they are all the same number of missing I am not so sure. I am going to investigate. 
+
+THEORY:  these missing values correspond to athletes who did not play. Perhaps if they played they would have 0. 
+
+```{r, data-check7}
+table(
+  Missing = is.na(wnba_2026$points),
+  DNP = wnba_2026$did_not_play,
+  useNA = "ifany"
+)
+#both columns have missing values in the same rows?
+sum(is.na(wnba_2026$field_goals_made) !=
+    is.na(wnba_2026$points))
+```
+Yes! this is it! This could affect analysis but not cleaning. Perhaps we only want to model players who did play, perhaps we want to predict whether a player plays or not based on their previous X # of days performance + injury. Perhaps we dont model players but teams. 
+
+# Looking into Missings that I could not explain. 
+
+## 1. sc_fg_pct - ANSWER: comes from division by zero. no second-change goal attempted (value 0 , not missing or na)
+this is sc_fgm (second-chance field goal attempt DIVIDED by sc_fga.
+
+Does this mean sc_fgm and sc_fgm not attempted? or just one not attempted? weird. table shows neither sc_fgm not sc_fga as blank or missing.
+
+Can be 2 or 3-pointers
+sc_fga =	Second-chance field goals attempted
+sc_fgm = 	Second-chance field goals made
+sc_fg_pct	= Second-chance field goal percentage
+
+so I think it comes from dividing by zero by zero. Lets verify
+```{r, code-check8}
+wnba_2026 %>%
+  filter(is.na(sc_fg_pct) & sc_fga > 0)
+```
+good
+
+# minutes 
+minutes is minutes played. there are 1546 missing.
+maybe this is just rows where did_not_play = True?
+```{r, code-check9}
+table(
+  Missing_Minutes = is.na(wnba_2026$minutes),
+  DNP = wnba_2026$did_not_play,
+  useNA = "ifany"
+)
+
+```
+9 cases where the player playes and there were missing number of minutes played.
+IF we model on minutes played, it would be reasonable to leave out these 9 observations, however they could hold valuable information on their other fields.
+
+# Converting all TRUe or False to factors
+first make sure they truely only have "TRUE" and "FALSE"
+```{r data-check10}
+
+unique(wnba_2026$did_not_play)
+unique(wnba_2026$starter)
+unique(wnba_2026$ejected)
+unique(wnba_2026$active)
+unique(wnba_2026$team_winner)
+```
+okay it expects true or false lowercase
+
+```{r, data-clean2}
+# making change from chacter to factor
+wnba_2026 <- wnba_2026 %>%
+  mutate(across(
+    c(starter, ejected, did_not_play, active, team_winner),
+    as.factor
+  ))
+
+class(wnba_2026$ejected)
+```
+
+check for duplicates:
+```{r, check-duplicate}
+# Check for completely duplicated rows
+sum(duplicated(wnba_2026))
+
+# Check for duplicate player-game combinations
+sum(duplicated(wnba_2026[c("game_id", "athlete_id")]))
+```
+
+check for variables with no variation:
+```{r, check-variation}
+unique_counts <- sapply(wnba_2026, n_distinct)
+
+unique_counts[unique_counts == 1]
+```
+
+turn game_date into date variable and home_away and athlete position name to factors:
+```{r, data-clean3}
+wnba_2026 <- wnba_2026 %>%
+  mutate(
+    game_date = as.Date(game_date),
+    home_away = as.factor(home_away),
+    athlete_position_name = as.factor(athlete_position_name)
+  )
+
+```
