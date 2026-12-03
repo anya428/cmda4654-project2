@@ -225,38 +225,5 @@ More help: [Happy Git and GitHub for the useR](https://happygitwithr.com/).
 | Commit changes | `git commit -m "Describe changes"` |
 | Upload changes | `git push` |
 | Include latest shared work in your branch | `git fetch origin` then `git merge origin/main` then `git push` |
-
-## 10. Dataset
-
-- **Topic:** WNBA player box scores (Sports, an allowed subject area for odd-numbered groups).
-- **Original source:** ESPN; distributed as seasonal CSVs by SportsDataverse.
-- **Download page:** https://github.com/sportsdataverse/sportsdataverse-data/releases/tag/espn_wnba_player_boxscores
-- **Downloaded files:** `data/raw/player_box_2002.csv` through `data/raw/player_box_2026.csv` (25 files).
-- **Expected observation:** player-game box score record; verify identifiers, duplicates, participation and missing values during EDA.
-- **Source approval:** pending confirmation from the instructor/GTA. The source is not a conventional ML practice dataset, but confirm eligibility and redistribution terms before proceeding with analysis.
-
-The downloaded files are ESPN-derived exports, not untouched API responses. We will perform our own cleaning, feature engineering and analysis. Decide which seasons and games to retain after inspecting coverage, schema and data quality. Record all decisions; report the final sample size and build a data dictionary (name, description, type, units). Host the final CSV dataset(s) on Google Drive and link them in the dashboard, along with the original data source.
-
-Do not reuse data from Group Exercise 1, Project 1 or previous teams. The assignment prohibits Kaggle, data.world, Hugging Face, UCI and similar ready-made ML datasets, including mirrors; prohibited sources carry a 50% project-grade deduction. COVID-19, video games, music and movie data are prohibited. Write original code and explanations.
-
-## 11. Research questions and division of work
-
-We need six genuinely distinct questions: three regression (quantitative response) and three classification (categorical response). Assign one regression and one classification question per teammate after EDA; specific owners and questions are TBD.
-
-| File | Required method | Owner |
-| --- | --- | --- |
-| `01_regression.Rmd` | Regression tree AND random forest | TBD |
-| `02_regression.Rmd` | One approved regression technique | TBD |
-| `03_regression.Rmd` | A different approved regression technique | TBD |
-| `04_classification.Rmd` | Classification tree AND random forest | TBD |
-| `05_classification.Rmd` | One approved classification technique | TBD |
-| `06_classification.Rmd` | A different approved classification technique | TBD |
-
-Approved regression choices for questions 2 and 3: multiple linear regression, ridge regression, natural cubic spline, LOESS, k-nearest neighbors regression.
-
-Approved classification choices for questions 5 and 6: logistic regression, k-nearest neighbors, naive Bayes, LDA, QDA.
-
-Use different main techniques within each family for the two choice questions. Additional comparison models are allowed but do not count as separate questions.
-
-**Reminder: Work on your assigned branch → commit → push → open a pull request → merge into `main` → sync your branch with `main`.**
+ned branch → commit → push → open a pull request → merge into `main` → sync your branch with `main`.**
 
