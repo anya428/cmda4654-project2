@@ -1,0 +1,169 @@
+
+<!-- Loading Libraries -->
+
+```{r}
+library(GGally)
+library(ggplot2)
+library(dplyr)
+```
+
+# EDA
+<!-- EDA to determine variables associated with win/lose --->
+
+```{r, data-read}
+
+wnba_2026_clean <- read.csv("../data/processed/player_box_2026_cleaned_V1.csv")
+
+```
+
+```{r, data-clean-winner-factor}
+wnba_2026_clean$team_winner <- as.factor(wnba_2026_clean$team_winner)
+```
+
+```{r, aggregate-data}
+# new data set aggregated player statistics by team and game
+
+# Columns to aggregate by summation
+sum_cols <- c(
+  "minutes",
+  "field_goals_made",
+  "field_goals_attempted",
+  "three_point_field_goals_made",
+  "three_point_field_goals_attempted",
+  "free_throws_made",
+  "free_throws_attempted",
+  "offensive_rebounds",
+  "defensive_rebounds",
+  "rebounds",
+  "assists",
+  "steals",
+  "blocks",
+  "turnovers",
+  "fouls",
+  "points",
+  "sc_fga",
+  "sc_fgm",
+  "sc_fg3a",
+  "sc_fg3m",
+  "sc_fta",
+  "sc_ftm",
+  "sc_fg_pts",
+  "sc_ft_pts",
+  "sc_pts",
+  "sc_ast"
+)
+
+# Aggregate player-level statistics to team-level statistics
+wnba_team_2026 <- wnba_2026_clean %>%
+  group_by(game_id, team_id) %>%
+  summarise(
+    season = first(season),
+    season_type = first(season_type),
+    game_date = first(game_date),
+    team_display_name = first(team_display_name),
+    opponent_team_id = first(opponent_team_id),
+    home_away = first(home_away),
+    team_winner = first(team_winner),
+    team_score = first(team_score),
+    opponent_team_score = first(opponent_team_score),
+
+    across(all_of(sum_cols),
+           ~ if (all(is.na(.x))) NA_real_ else sum(.x, na.rm = TRUE)),
+
+    .groups = "drop"
+  )
+
+
+# team-level shooting percentages
+wnba_team_2026 <- wnba_team_2026 %>%
+  mutate(
+    fg_pct = field_goals_made / field_goals_attempted,
+
+    three_point_pct = three_point_field_goals_made /
+                      three_point_field_goals_attempted,
+
+    ft_pct = ifelse(free_throws_attempted > 0,
+                    free_throws_made / free_throws_attempted,
+                    NA_real_),
+
+    sc_fg_pct = ifelse(sc_fga > 0,
+                       sc_fgm / sc_fga,
+                       NA_real_)
+  )
+```
+
+```{r, aggregation-check}
+# Check whether summed player points equal the team score
+wnba_team_2026 %>%
+  filter(is.na(points) | is.na(team_score) | points != team_score)
+```
+
+```{r, investigate}
+ggpairs(
+  data = wnba_team_2026,
+  mapping = aes(color = team_winner),
+  columns = c("rebounds", "assists", "steals", 
+              "blocks", "turnovers", "fouls")
+) +
+  scale_color_manual(values = c("red", "blue")) +
+  scale_fill_manual(values = c("red", "blue"))
+```
+```{r, investigate-home-away-and-factorize-home_away}
+wnba_team_2026$home_away <- as.factor(wnba_team_2026$home_away)
+
+table(wnba_team_2026$home_away, wnba_team_2026$team_winner)
+
+prop.table(
+  table(wnba_team_2026$home_away, wnba_team_2026$team_winner),
+  margin = 1
+)
+```
+
+```{r, another-scatterplot}
+ggpairs(
+  data = wnba_team_2026,
+  mapping = aes(color = team_winner),
+  columns = c("home_away", "offensive_rebounds",
+              "defensive_rebounds", "assists", "steals")
+) +
+  scale_color_manual(values = c("red", "blue")) +
+  scale_fill_manual(values = c("red", "blue"))
+
+```
+
+```{r, investigating-shooting-efficeny}
+ggpairs(
+  data = wnba_team_2026,
+  mapping = aes(color = team_winner),
+  columns = c(
+    "fg_pct",
+    "three_point_pct",
+    "ft_pct",
+    "sc_fg_pct"
+  )
+) +
+  scale_color_manual(values = c("red", "blue")) +
+  scale_fill_manual(values = c("red", "blue"))
+```
+
+```{r, investigating-second-chance-opportunities}
+ggpairs(
+  data = wnba_team_2026,
+  mapping = aes(color = team_winner),
+  columns = c("sc_fga", "sc_fgm", "sc_fg3a", 
+              "sc_fg3m", "sc_fta", "sc_ftm")
+) +
+  scale_color_manual(values = c("red", "blue")) +
+  scale_fill_manual(values = c("red", "blue"))
+```
+
+```{r, export-data}
+write.csv(
+  wnba_team_2026,
+  "../data/processed/team_box_2026_cleaned_V1.csv",
+  row.names = FALSE
+)
+
+```
+
+<!--- Choosing modeling features based on above eda --->
