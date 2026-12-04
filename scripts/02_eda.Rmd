@@ -1,0 +1,213 @@
+---
+title: "WNBA Exploratory Data Analysis"
+author: "Nathaniel Mertz"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+library(tidyverse)
+library(knitr)
+library(here)
+```
+
+# Load Cleaned Data
+
+```{r load-data}
+wnba_2026 <- read.csv(
+  here("data", "processed", "player_box_2026_cleaned_V1.csv")
+)
+```
+
+# Dataset Overview
+
+```{r overview}
+dim(wnba_2026)
+View(wnba_2026)
+```
+#eda
+
+
+
+
+
+# eda for double double 
+
+
+```{r}
+# EDA for Double-Doubles
+
+# Create binary response variable
+dd_eda <- wnba_2026 %>%
+  filter(
+    did_not_play == "false",
+    game_id != 401857320
+  ) %>%
+  mutate(
+    double_double = as.integer(
+      ((points >= 10) +
+       (rebounds >= 10) +
+       (assists >= 10) +
+       (steals >= 10) +
+       (blocks >= 10)) >= 2
+    )
+  )
+
+# Response distribution
+dd_balance <- dd_eda %>%
+  count(double_double) %>%
+  mutate(Percentage = 100 * n / sum(n))
+
+kable(dd_balance, digits = 2)
+
+
+# Double-double combinations
+dd_types <- dd_eda %>%
+  filter(double_double == 1) %>%
+  summarise(
+    Points_Rebounds = sum(points >= 10 & rebounds >= 10),
+    Points_Assists = sum(points >= 10 & assists >= 10),
+    Rebounds_Assists = sum(rebounds >= 10 & assists >= 10),
+    Other = sum(
+      !(points >= 10 & rebounds >= 10) &
+      !(points >= 10 & assists >= 10) &
+      !(rebounds >= 10 & assists >= 10)
+    )
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Combination",
+    values_to = "Count"
+  )
+
+kable(dd_types)
+
+
+# Double-double rates by position
+dd_position <- dd_eda %>%
+  group_by(athlete_position_name) %>%
+  summarise(
+    Appearances = n(),
+    Double_Doubles = sum(double_double),
+    Percentage = 100 * mean(double_double),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Percentage))
+
+kable(dd_position, digits = 2)
+
+
+# Double-doubles by individual player
+dd_players <- dd_eda %>%
+  group_by(athlete_id, athlete_display_name) %>%
+  summarise(
+    Games = n(),
+    Double_Doubles = sum(double_double),
+    Percentage = 100 * mean(double_double),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Double_Doubles))
+
+kable(head(dd_players, 10), digits = 2)
+
+# Proportion of double-doubles from top 10 players
+sum(head(dd_players$Double_Doubles, 10)) /
+  sum(dd_players$Double_Doubles)
+
+
+# Create historical performance variables
+dd_eda <- dd_eda %>%
+  mutate(game_date = as.Date(game_date)) %>%
+  group_by(athlete_id) %>%
+  arrange(game_date, game_id, .by_group = TRUE) %>%
+  mutate(
+    across(
+      c(points, rebounds, assists, minutes,
+        steals, blocks, turnovers, double_double),
+      ~ (lag(.x, 1) +
+         lag(.x, 2) +
+         lag(.x, 3) +
+         lag(.x, 4) +
+         lag(.x, 5)) / 5,
+      .names = "{.col}_last5"
+    ),
+    days_since_appearance = as.numeric(
+      game_date - lag(game_date)
+    )
+  ) %>%
+  ungroup()
+
+
+# Historical performance by double-double outcome
+dd_eda %>%
+  select(
+    double_double,
+    points_last5,
+    rebounds_last5,
+    assists_last5,
+    minutes_last5,
+    steals_last5,
+    blocks_last5,
+    turnovers_last5,
+    double_double_last5
+  ) %>%
+  pivot_longer(
+    -double_double,
+    names_to = "Statistic",
+    values_to = "Value"
+  ) %>%
+  ggplot(aes(x = factor(double_double),
+             y = Value,
+             fill = factor(double_double))) +
+  geom_boxplot(na.rm = TRUE) +
+  facet_wrap(~ Statistic, scales = "free_y", ncol = 3) +
+  scale_x_discrete(labels = c("No DD", "DD")) +
+  labs(
+    title = "Recent Performance by Double-Double Outcome",
+    x = NULL,
+    y = "Previous Five Appearance Average"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+
+# Correlation analysis
+library(corrplot)
+
+dd_cor <- dd_eda %>%
+  select(
+    double_double,
+    points_last5,
+    rebounds_last5,
+    assists_last5,
+    minutes_last5,
+    steals_last5,
+    blocks_last5,
+    turnovers_last5,
+    double_double_last5,
+    days_since_appearance
+  ) %>%
+  cor(use = "pairwise.complete.obs")
+
+corrplot(
+  dd_cor,
+  method = "color",
+  type = "upper",
+  addCoef.col = "black",
+  number.cex = 0.7,
+  tl.col = "black",
+  tl.srt = 45
+)
+```
+
+
+Only 408 out of 7,034 player appearances resulted in a double-double (5.8%), so class imbalance is something we will need to consider. Most double-doubles came from points and rebounds (83.1%). Centers had the highest double-double rate at 13.18%, followed by forwards at 8.17% and guards at 2.24%. The top 10 players also accounted for about 54% of all double-doubles, which is why I wanted to look at previous player performance. I created averages for each player's previous five appearances. Previous double-double frequency and rebounds had the highest correlations with the response (0.443 and 0.438). The boxplots also showed pretty clear differences in previous points, rebounds, assists, and minutes between players who did and did not record a double-double. Days since the previous appearance did not seem to have much of a relationship with the response. Still need to look into other game characteristics, such as home/away and opponent.
+
+
+Possible Research Question could be maybe
+Can we use a WNBA player's recent performance, position, and game characteristics to predict whether they will record a double-double in their next appearance?
+
+Method: Multiple logistic regression.
+
+Possible predictors: Previous five-game averages for points, rebounds, assists, minutes, and double-double frequency, along with player position and potentially other game characteristics.
