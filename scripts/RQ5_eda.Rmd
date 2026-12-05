@@ -1,6 +1,6 @@
 ---
-title: "CMDA-4654  \n Homework Beta, Part 1: Writing the Functions"
-subtitle: "Homework 02"
+title: "RQ5_eda"
+subtitle: "Project 2"
 author: "Anya Agrawal"
 date: "October 13, 2026"
 output:
@@ -81,24 +81,406 @@ knitr::opts_chunk$set(echo = TRUE,
 
 
 ```{r}
-# load in the datasets
 library(tidyverse)
-wnba <- read.csv("../data/raw/Cheyenne_Cleaning_Work/player_box_2026_cleaned_V1.csv")
+library(here)
+library(patchwork)
+library(corrplot)
+library(rpart)
+library(rpart.plot)
+```
+
+# Initial Data Exploration
+
+```{r}
+wnba <- read.csv(here("data", "processed",
+                     "player_box_2026_cleaned_V1.csv"))
 
 dim(wnba)
 names(wnba)
-head(wnba)
-str(wnba)
+
+n_distinct(wnba$athlete_id)
+n_distinct(wnba$game_id)
+
+table(wnba$season_type)
 ```
 
+```{r}
+# Distribution of unique players by position
+wnba %>%
+  group_by(athlete_position_name) %>%
+  summarise(players = n_distinct(athlete_id)) %>%
+  mutate(percent = round(players / sum(players) * 100, 2))
+```
 
+```{r}
+# Check missing playing time and whether players participated
+summary(wnba$minutes)
 
+table(wnba$did_not_play, is.na(wnba$minutes))
 
+table(wnba$athlete_position_name, useNA = "always")
 
+sum(duplicated(wnba[c("athlete_id", "game_id")]))
+```
 
+# Data Preparation
 
+```{r}
+# Keep appearances with valid positive recorded playing time
+rq5 <- wnba %>%
+  filter(did_not_play == "false", minutes > 0)
 
+dim(rq5)
+```
 
+```{r}
+# Check missing values in relevant performance statistics
+stats <- c("minutes", "points", "assists",
+           "rebounds", "offensive_rebounds",
+           "defensive_rebounds", "blocks", "steals",
+           "turnovers", "fouls",
+           "field_goals_attempted",
+           "three_point_field_goals_attempted",
+           "free_throws_attempted")
 
+colSums(is.na(rq5[, stats]))
+```
 
+## Player-Level Aggregation
 
+```{r}
+# Aggregate performance statistics by player
+# Express each performance statistic per 36 minutes
+
+rq5_players <- rq5 %>%
+  group_by(athlete_id, athlete_position_name) %>%
+  summarise(
+    games = n_distinct(game_id),
+    minutes = sum(minutes),
+    points_36 = sum(points) / minutes * 36,
+    assists_36 = sum(assists) / minutes * 36,
+    rebounds_36 = sum(rebounds) / minutes * 36,
+    offensive_rebounds_36 =
+      sum(offensive_rebounds) / minutes * 36,
+    defensive_rebounds_36 =
+      sum(defensive_rebounds) / minutes * 36,
+    blocks_36 = sum(blocks) / minutes * 36,
+    steals_36 = sum(steals) / minutes * 36,
+    turnovers_36 = sum(turnovers) / minutes * 36,
+    fouls_36 = sum(fouls) / minutes * 36,
+    fga_36 = sum(field_goals_attempted) / minutes * 36,
+    three_point_attempts_36 =
+      sum(three_point_field_goals_attempted) / minutes * 36,
+    fta_36 = sum(free_throws_attempted) / minutes * 36,
+    .groups = "drop"
+  )
+
+dim(rq5_players)
+colSums(is.na(rq5_players))
+sum(duplicated(rq5_players$athlete_id))
+
+summary(rq5_players$games)
+summary(rq5_players$minutes)
+
+table(rq5_players$athlete_position_name)
+```
+
+## Minimum Playing Time
+
+```{r}
+ggplot(rq5_players, aes(x = minutes)) +
+  geom_histogram(binwidth = 50, boundary = 0,
+                 fill = "steelblue", color = "white") +
+  geom_vline(xintercept = 36, color = "red",
+             linetype = "dashed") +
+  labs(title = "Total Playing Time per Player",
+       subtitle = "Dashed line indicates the 36-minute minimum",
+       x = "Total Minutes Played",
+       y = "Number of Players") +
+  theme_minimal()
+```
+
+```{r}
+# Compare potential minimum playing-time thresholds
+thresholds <- c(0, 25, 36, 50, 75, 100, 150, 200)
+
+data.frame(
+  min_minutes = thresholds,
+  players = sapply(thresholds,
+                   function(x) sum(rq5_players$minutes >= x))
+) %>%
+  mutate(percent_retained =
+           round(players / nrow(rq5_players) * 100, 2))
+```
+
+```{r}
+# Check retention across positions
+rq5_players %>%
+  group_by(athlete_position_name) %>%
+  summarise(
+    total = n(),
+    retained = sum(minutes >= 36),
+    percent_retained = round(retained / total * 100, 2)
+  )
+```
+
+```{r}
+# Final player-level dataset
+rq5_final <- rq5_players %>%
+  filter(minutes >= 36)
+
+rq5_final$athlete_position_name <-
+  factor(rq5_final$athlete_position_name)
+
+dim(rq5_final)
+
+table(rq5_final$athlete_position_name)
+
+round(prop.table(
+  table(rq5_final$athlete_position_name)
+) * 100, 2)
+```
+
+```{r}
+# Final distribution of player positions
+ggplot(rq5_final, aes(x = athlete_position_name,
+                     fill = athlete_position_name)) +
+  geom_bar() +
+  geom_text(stat = "count",
+            aes(label = after_stat(count)),
+            vjust = -0.5) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "Distribution of Player Positions",
+       subtitle = "Players with at least 36 total minutes",
+       x = "Position",
+       y = "Number of Players") +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+# Training and Testing Split
+
+```{r}
+# Stratified 75/25 split
+set.seed(123)
+
+train <- rq5_final %>%
+  group_by(athlete_position_name) %>%
+  slice_sample(prop = 0.75) %>%
+  ungroup()
+
+test <- rq5_final %>%
+  filter(!athlete_id %in% train$athlete_id)
+
+dim(train)
+dim(test)
+
+table(train$athlete_position_name)
+table(test$athlete_position_name)
+
+# Verify that no players appear in both datasets
+intersect(train$athlete_id, test$athlete_id)
+```
+
+# Exploratory Data Analysis
+
+## Average Performance by Position
+
+```{r}
+train %>%
+  group_by(athlete_position_name) %>%
+  summarise(
+    across(ends_with("_36"), mean)
+  ) %>%
+  print(width = Inf)
+```
+
+## Performance Distributions by Position
+
+```{r}
+p1 <- ggplot(train, aes(x = athlete_position_name,
+                        y = rebounds_36,
+                        fill = athlete_position_name)) +
+  geom_boxplot() +
+  labs(title = "Rebounds",
+       x = "Position",
+       y = "Rebounds per 36 Minutes") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+p2 <- ggplot(train, aes(x = athlete_position_name,
+                        y = blocks_36,
+                        fill = athlete_position_name)) +
+  geom_boxplot() +
+  labs(title = "Blocks",
+       x = "Position",
+       y = "Blocks per 36 Minutes") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+p3 <- ggplot(train, aes(x = athlete_position_name,
+                        y = assists_36,
+                        fill = athlete_position_name)) +
+  geom_boxplot() +
+  labs(title = "Assists",
+       x = "Position",
+       y = "Assists per 36 Minutes") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+p4 <- ggplot(train, aes(x = athlete_position_name,
+                        y = three_point_attempts_36,
+                        fill = athlete_position_name)) +
+  geom_boxplot() +
+  labs(title = "Three-Point Attempts",
+       x = "Position",
+       y = "Attempts per 36 Minutes") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+(p1 | p2) / (p3 | p4)
+```
+
+## Relationships Between Performance Statistics
+
+```{r}
+ggplot(train, aes(x = assists_36,
+                  y = rebounds_36,
+                  color = athlete_position_name)) +
+  geom_point(alpha = 0.7, size = 2) +
+  labs(title = "Player-Level Assists vs. Rebounds",
+       x = "Assists per 36 Minutes",
+       y = "Rebounds per 36 Minutes",
+       color = "Position") +
+  theme_minimal()
+```
+
+```{r}
+ggplot(train, aes(x = three_point_attempts_36,
+                  y = blocks_36,
+                  color = athlete_position_name)) +
+  geom_point(alpha = 0.7, size = 2) +
+  labs(title = "Player-Level Three-Point Attempts vs. Blocks",
+       x = "Three-Point Attempts per 36 Minutes",
+       y = "Blocks per 36 Minutes",
+       color = "Position") +
+  theme_minimal()
+```
+
+## Correlation Analysis
+
+```{r}
+rates <- train %>%
+  dplyr::select(ends_with("_36"))
+
+names(rates) <- c(
+  "Points", "Assists", "Rebounds",
+  "Offensive Rebounds", "Defensive Rebounds",
+  "Blocks", "Steals", "Turnovers", "Fouls",
+  "Field Goal Attempts", "Three-Point Attempts",
+  "Free Throw Attempts"
+)
+
+round(cor(rates), 2)
+```
+
+```{r}
+corrplot(cor(rates),
+         method = "color",
+         type = "upper",
+         tl.col = "black",
+         tl.srt = 45,
+         tl.cex = 0.7)
+```
+
+## Exploratory Classification Tree
+
+```{r}
+# Use a classification tree to investigate predictor importance
+# Exclude redundant rebounding and scoring variables initially
+
+tree1 <- rpart(
+  athlete_position_name ~ assists_36 +
+    rebounds_36 +
+    blocks_36 +
+    three_point_attempts_36 +
+    steals_36 +
+    turnovers_36 +
+    fouls_36 +
+    fga_36 +
+    fta_36,
+  data = train,
+  method = "class",
+  control = rpart.control(
+    maxdepth = 4,
+    minsplit = 10,
+    minbucket = 5
+  )
+)
+
+rpart.plot(tree1)
+```
+
+```{r}
+tree1$variable.importance
+
+importance <- data.frame(
+  variable = names(tree1$variable.importance),
+  importance = as.numeric(tree1$variable.importance)
+)
+
+importance$variable <- c(
+  "Rebounds", "Blocks", "Three-Point Attempts",
+  "Assists", "Fouls", "Free Throw Attempts",
+  "Turnovers", "Steals", "Field Goal Attempts"
+)[match(importance$variable, c(
+  "rebounds_36", "blocks_36", "three_point_attempts_36",
+  "assists_36", "fouls_36", "fta_36",
+  "turnovers_36", "steals_36", "fga_36"
+))]
+
+ggplot(importance, aes(x = reorder(variable, importance),
+                       y = importance)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Classification Tree Variable Importance",
+    subtitle = "Performance statistics per 36 minutes",
+    x = NULL,
+    y = "Variable Importance"
+  ) +
+  theme_minimal()
+```
+
+# Final Predictor Selection
+
+```{r}
+predictors <- c("rebounds_36",
+                "blocks_36",
+                "assists_36",
+                "three_point_attempts_36")
+
+# Average performance for our selected predictors
+train %>%
+  group_by(athlete_position_name) %>%
+  summarise(
+    across(all_of(predictors), mean)
+  )
+```
+
+```{r}
+# Prepare training and testing data for k-NN
+train_knn <- train %>%
+  dplyr::select(athlete_position_name, all_of(predictors))
+
+test_knn <- test %>%
+  dplyr::select(athlete_position_name, all_of(predictors))
+
+dim(train_knn)
+dim(test_knn)
+
+colSums(is.na(train_knn))
+colSums(is.na(test_knn))
+
+head(train_knn)
+```
