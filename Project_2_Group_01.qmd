@@ -1,0 +1,785 @@
+---
+title: "WNBA Performance Analytics"
+author: "by Anya Agrawal, Cheyenne Erickson, Nathaniel Mertz"
+format:
+  dashboard:
+    theme: cosmo
+    orientation: rows
+    scrolling: true
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+include-in-header:
+  text: |
+    <style>
+      body { background: #E9E5DB; color: #303D35; font-size: 17px; }
+      #quarto-dashboard-header .navbar { background: #293E34; padding: 12px 16px; }
+      .navbar-title { display: flex; flex-direction: column; align-items: flex-start; }
+      .navbar-title-text a { color: #FFFDF7; font-size: 23px; font-weight: bold; }
+      .navbar-author { color: #E2DED2; font-size: 13px; margin: 0; padding: 0; }
+      .navbar-collapse { justify-content: flex-end; }
+      .navbar-nav { margin-left: auto !important; margin-right: 0 !important; }
+      .navbar .nav-link { color: #FFFDF7 !important; font-size: 15px; white-space: nowrap; }
+      .navbar .nav-link.active { background: #526956; }
+      .card { background: #FFFDF7; border: 1px solid #D5D7CD; border-radius: 6px; }
+      .card-header { background: #DFE6DA; color: #293E34; font-size: 18px; font-weight: bold; }
+      .card-body { padding: 12px 16px; }
+      .section-header { background: #526956 !important; color: #FFFDF7; border: 0; font-size: 28px; font-weight: bold; text-align: center; }
+      .section-header .card-body, .metric .card-body { display: flex; align-items: center; justify-content: center; text-align: center; }
+      .section-header p, .metric p { margin: 0; }
+      .metric strong {
+        font-size: 70px;
+        font-weight: 700;
+        color: #293E34;
+      }
+    </style>
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(knitr)
+library(tidyverse)
+library(here)
+library(class)
+library(caret)
+library(rpart)
+library(scales)
+
+primary_color <- "#293E34"
+secondary_color <- "#526956"
+accent_color <- "#B65F43"
+comparison_color <- "#C1A16B"
+neutral_color <- "#E0E6DA"
+widget_color <- "#FFFDF7"
+
+position_colors <- c("Center" = accent_color,
+                     "Forward" = comparison_color,
+                     "Guard" = secondary_color)
+model_colors <- c("Baseline" = comparison_color,
+                  "KNN" = primary_color)
+
+dashboard_theme <- theme_minimal(base_size = 17) +
+  theme(
+    text = element_text(color = primary_color),
+    axis.text = element_text(color = primary_color),
+    axis.title = element_text(color = primary_color),
+    strip.text = element_text(face = "bold", color = primary_color),
+    plot.background = element_rect(fill = widget_color, color = NA),
+    panel.grid.major = element_line(color = "#DFE2DA"),
+    panel.grid.minor = element_blank(),
+    legend.position = "bottom"
+  )
+
+theme_set(dashboard_theme)
+```
+
+# ABSTRACT
+
+## Row {height="180px"}
+
+::: {.card title="Project Overview"}
+
+TBD
+:::
+
+# DATA
+
+## Row {height="165px"}
+
+::: {.card title="Data Source"}
+
+TBD
+:::
+
+## Row {height="390px"}
+
+::: {.card title="RQ5 Data Dictionary"}
+
+TBD
+
+:::
+
+
+## Row {height="150px"}
+
+::: {.card title="Exploratory Data Analysis"}
+
+TBD
+
+:::
+
+# Reg. Tree/RF {#rq1}
+
+## Row {height="130px"}
+
+::: {.card title="Research Question 1"}
+
+TBD
+
+:::
+
+# Q2 {#rq2}
+
+## Row {height="130px"}
+
+::: {.card title="Research Question 2"}
+
+TBD
+
+:::
+
+# Q3 {#rq3}
+
+## Row {height="130px"}
+
+::: {.card title="Research Question 3"}
+
+TBD
+
+:::
+
+# Class. Tree/RF {#rq4}
+
+## Row {height="130px"}
+
+::: {.card title="Research Question 4"}
+
+TBD
+
+:::
+
+# k-NN {#rq5}
+
+```{r}
+#| label: rq5-setup
+#| include: false
+
+# Load the aggregated player dataset
+rq5_final <- read.csv(here("data", "processed",
+                          "aggregated_by_player.csv"))
+
+rq5_final$athlete_position_name <- factor(rq5_final$athlete_position_name)
+
+# Split players by position
+set.seed(123)
+
+rq5_train <- rq5_final %>%
+  group_by(athlete_position_name) %>%
+  slice_sample(prop = 0.75) %>%
+  ungroup()
+
+rq5_test <- rq5_final %>%
+  filter(!athlete_id %in% rq5_train$athlete_id)
+
+# Calculate additional per-36 statistics for training EDA
+rq5_eda <- read.csv(here("data", "processed",
+                        "player_box_2026_cleaned_V1.csv")) %>%
+  filter(did_not_play == "false", minutes > 0) %>%
+  group_by(athlete_id, athlete_position_name) %>%
+  summarise(
+    minutes = sum(minutes),
+    points = sum(points) / minutes * 36,
+    assists = sum(assists) / minutes * 36,
+    rebounds = sum(rebounds) / minutes * 36,
+    offensive_rebounds = sum(offensive_rebounds) / minutes * 36,
+    defensive_rebounds = sum(defensive_rebounds) / minutes * 36,
+    blocks = sum(blocks) / minutes * 36,
+    steals = sum(steals) / minutes * 36,
+    turnovers = sum(turnovers) / minutes * 36,
+    fouls = sum(fouls) / minutes * 36,
+    fga = sum(field_goals_attempted) / minutes * 36,
+    three_point = sum(three_point_field_goals_attempted) / minutes * 36,
+    fta = sum(free_throws_attempted) / minutes * 36,
+    .groups = "drop"
+  ) %>%
+  filter(minutes >= 36, athlete_id %in% rq5_train$athlete_id)
+
+rq5_eda$athlete_position_name <- factor(rq5_eda$athlete_position_name)
+```
+
+```{r}
+#| label: rq5-tree
+#| include: false
+
+rq5_tree <- rpart(
+  athlete_position_name ~ assists + rebounds + blocks +
+    three_point + steals + turnovers + fouls + fga + fta,
+  data = rq5_eda,
+  method = "class",
+  control = rpart.control(maxdepth = 4, minsplit = 10, minbucket = 5)
+)
+
+rq5_importance <- data.frame(
+  Variable = names(rq5_tree$variable.importance),
+  Importance = as.numeric(rq5_tree$variable.importance)
+)
+
+rq5_labels <- c(rebounds = "Rebounds", blocks = "Blocks",
+                three_point = "Three-Point Attempts", assists = "Assists",
+                fouls = "Fouls", fta = "Free Throw Attempts",
+                turnovers = "Turnovers", steals = "Steals",
+                fga = "Field Goal Attempts")
+
+rq5_importance$Selected <- ifelse(
+  rq5_importance$Variable %in% c("rebounds", "blocks", "assists", "three_point"),
+  "Selected", "Not Selected")
+
+rq5_importance$Variable <- rq5_labels[rq5_importance$Variable]
+
+```
+
+```{r}
+#| label: rq5-model
+#| include: false
+
+rq5_predictors <- c("rebounds", "blocks", "assists", "three_point")
+
+rq5_train_features <- rq5_train[, rq5_predictors]
+rq5_test_features <- rq5_test[, rq5_predictors]
+
+rq5_train_classes <- rq5_train$athlete_position_name
+rq5_test_classes <- rq5_test$athlete_position_name
+
+# Standardize using training means and standard deviations
+rq5_train_scaled <- scale(rq5_train_features)
+rq5_test_scaled <- scale(rq5_test_features,
+  center = attr(rq5_train_scaled, "scaled:center"),
+  scale = attr(rq5_train_scaled, "scaled:scale"))
+
+set.seed(123)
+
+# Assign stratified cross-validation folds
+rq5_folds <- numeric(nrow(rq5_train))
+
+for (position in levels(rq5_train_classes)) {
+  index <- which(rq5_train_classes == position)
+  rq5_folds[index] <- sample(rep(1:10, length.out = length(index)))
+}
+
+# Macro-average the class sensitivities
+rq5_balanced_accuracy <- function(pred, actual) {
+  bigtab <- table(pred, actual)
+  recall <- diag(bigtab) / colSums(bigtab)
+  mean(recall)
+}
+
+rq5_cv_knn <- function(k) {
+  mean(sapply(1:10, function(v) {
+    fit.X <- scale(rq5_train_features[rq5_folds != v, ])
+    val.X <- scale(rq5_train_features[rq5_folds == v, ],
+                   center = attr(fit.X, "scaled:center"),
+                   scale = attr(fit.X, "scaled:scale"))
+    pred <- class::knn(train = fit.X, test = val.X,
+                       cl = rq5_train_classes[rq5_folds != v], k = k)
+    rq5_balanced_accuracy(pred, rq5_train_classes[rq5_folds == v])
+  }))
+}
+
+set.seed(123)
+
+# Choose k by mean validation balanced accuracy
+rq5_k_cv <- 1:100
+rq5_cv_results <- data.frame(k = rq5_k_cv,
+  BalancedAccuracy = sapply(rq5_k_cv, rq5_cv_knn))
+rq5_k_best <- rq5_cv_results$k[which.max(rq5_cv_results$BalancedAccuracy)]
+rq5_cv_results$Error <- 1 - rq5_cv_results$BalancedAccuracy
+
+set.seed(123)
+
+# Predict the held-out test players
+rq5_knn_classes <- class::knn(train = rq5_train_scaled,
+                             test = rq5_test_scaled,
+                             cl = rq5_train_classes,
+                             k = rq5_k_best)
+
+rq5_confusion_mat <- table("predicted classes" = rq5_knn_classes,
+                           "actual classes" = rq5_test_classes)
+
+rq5_knn.cm <- caret::confusionMatrix(data = rq5_knn_classes,
+                                    reference = rq5_test_classes)
+
+rq5_overall <- c("Accuracy", "Kappa", "AccuracyNull")
+rq5_stats <- c("Sensitivity", "Specificity", "Pos Pred Value", "Balanced Accuracy")
+rq5_by.class <- t(round(rq5_knn.cm$byClass[, rq5_stats], 3))
+colnames(rq5_by.class) <- levels(rq5_train_classes)
+
+# Majority-class baseline
+rq5_majority_class <- names(which.max(table(rq5_train_classes)))
+rq5_baseline_classes <- factor(rep(rq5_majority_class, length(rq5_test_classes)),
+                               levels = levels(rq5_train_classes))
+rq5_baseline.cm <- caret::confusionMatrix(data = rq5_baseline_classes,
+                                         reference = rq5_test_classes)
+
+rq5_comparison <- data.frame(
+  Model = c("Baseline", "KNN"),
+  Accuracy = c(mean(rq5_baseline_classes == rq5_test_classes),
+               mean(rq5_knn_classes == rq5_test_classes)),
+  BalancedAccuracy = c(rq5_balanced_accuracy(rq5_baseline_classes, rq5_test_classes),
+                       rq5_balanced_accuracy(rq5_knn_classes, rq5_test_classes))
+)
+rq5_comparison$Error <- 1 - rq5_comparison$Accuracy
+```
+
+## Row {height="200px"}
+
+::: {.card width="70%"}
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 40px; text-align: center; padding: 20px; border-radius: 5px;"}
+**How accurately can WNBA players' positions be classified based on their season performance statistics across the entire season and post-season?**
+:::
+:::
+
+## Row
+::: {.card}
+::: {style="font-size: 20px; text-align: center;"}
+In basketball, there are **three main positions** on the court: **Centers, forwards and guards**. There are 5 players total (1 center, 2 forwards, and 2 guards). Each of these players have **different roles** and responsibilities on the court. We are hoping these will be **reflected in their player statistics** across the season. We want to see if we can **use these statistics**, identify patterns and **predict their listed position**.
+:::
+:::
+
+## Row {height="205px"}
+
+::: {.card .metric title="Players" expandable="false"}
+::: {style="font-size: 100px; text-align: center;"}
+**`r nrow(rq5_final)`**
+:::
+:::
+
+::: {.card .metric title="Test Accuracy" expandable="false"}
+::: {style="font-size: 50px"}
+**`r sprintf("%.1f%%", 100 * rq5_comparison$Accuracy[2])`**
+:::
+:::
+
+::: {.card .metric title="Balanced Accuracy" expandable="false"}
+::: {style="font-size: 50px"}
+**`r sprintf("%.1f%%", 100 * rq5_comparison$BalancedAccuracy[2])`**
+:::
+:::
+
+::: {.card .metric title="Selected k" expandable="false"}
+::: {style="font-size: 50px"}
+**`r rq5_k_best`**
+:::
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+01 — DATA PREPARATION
+
+:::
+
+## Row {height="310px"}
+
+::: {.card title="Preparing the Data" }
+
+We use the 2026 regular-season and postseason player box scores.
+
+- Removed players who did not play and observations with no positive recorded minutes.
+- Combined each player's statistics across games.
+- Converted each statistic to a rate per **36 minutes** using total statistics and total minutes.
+- Kept players with at least **36 total minutes**.
+
+We have **`r nrow(rq5_final)` players** and one row per player. Guards are the largest group.
+
+:::
+
+```{r}
+#| label: rq5-class-distribution
+#| title: Distribution of Player Positions
+#| fig-width: 6
+#| fig-height: 3.2
+
+ggplot(rq5_final, aes(x = athlete_position_name,
+                     fill = athlete_position_name)) +
+  geom_bar(width = 0.65) +
+  geom_text(stat = "count", aes(label = after_stat(count)),
+            vjust = -0.5, size = 5, color = primary_color) +
+  scale_fill_manual(values = position_colors) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  labs(x = "Player Position", y = "Number of Players") +
+  theme(legend.position = "none")
+```
+
+::: {.card title="Why the per-36-minute rate?" }
+
+Using per-36-minute statistics allows us to compare players who have different amounts of playing time. We excluded players with fewer than 36 total minutes because their rates could be heavily influenced by a small number of plays.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+02 — EXPLORATORY DATA ANALYSIS
+
+:::
+
+## Row {height="620px"}
+
+```{r}
+#| label: rq5-feature-distributions
+#| title: Performance Statistics by Player Position (Training Data)
+#| fig-width: 8
+#| fig-height: 6.3
+
+rq5_long <- rq5_train %>%
+  pivot_longer(cols = c(rebounds, blocks, assists, three_point),
+               names_to = "Statistic", values_to = "Value")
+
+rq5_long$Statistic <- factor(
+  rq5_long$Statistic,
+  levels = c("rebounds", "blocks", "assists", "three_point"),
+  labels = c("Rebounds", "Blocks", "Assists", "Three-Point Attempts")
+)
+
+ggplot(rq5_long, aes(x = athlete_position_name, y = Value,
+                     fill = athlete_position_name)) +
+  geom_boxplot(alpha = 0.8) +
+  facet_wrap(~ Statistic, scales = "free_y", ncol = 2) +
+  scale_fill_manual(values = position_colors) +
+  labs(x = NULL, y = "Statistic per 36 Minutes") +
+  theme(legend.position = "none")
+```
+
+::: {.card title="What We Notice" width="45%"}
+
+**Rebounds and blocks:** Centers usually have higher rates than guards, with forwards in between.
+
+**Assists:** Guards tend to have higher assist rates than the other two positions.
+
+**Three-point attempts:** Guards tend to attempt more three-pointers than centers.
+
+**Forwards:** Their statistics overlap with both other positions, so we expect some difficulty distinguishing them.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+03 — FEATURE SELECTION
+
+:::
+
+## Row {height="350px"}
+
+```{r}
+#| label: rq5-correlations
+#| title: Identifying Redundant Predictors
+#| fig-width: 6.5
+#| fig-height: 3.5
+
+rq5_cor <- cor(rq5_eda %>%
+  dplyr::select(-athlete_id, -athlete_position_name, -minutes))
+
+rq5_cor_table <- data.frame(
+  Variables = c("Rebounds vs. Defensive Rebounds",
+                "Rebounds vs. Offensive Rebounds",
+                "Points vs. Field Goal Attempts",
+                "Points vs. Free Throw Attempts"),
+  Correlation = c(rq5_cor["rebounds", "defensive_rebounds"],
+                  rq5_cor["rebounds", "offensive_rebounds"],
+                  rq5_cor["points", "fga"],
+                  rq5_cor["points", "fta"])
+)
+
+ggplot(rq5_cor_table, aes(x = reorder(Variables, Correlation),
+                          y = Correlation)) +
+  geom_col(fill = accent_color, width = 0.65) +
+  geom_text(aes(label = sprintf("%.2f", Correlation)),
+            hjust = -0.15, color = primary_color, size = 4.5) +
+  coord_flip() +
+  scale_y_continuous(limits = c(0, 1.08), breaks = seq(0, 1, 0.25)) +
+  labs(x = NULL, y = "Pearson Correlation Coefficient") +
+  theme(panel.grid.major.y = element_blank())
+```
+
+```{r}
+#| label: rq5-tree-importance
+#| title: Exploratory Tree Importance
+#| fig-width: 6.5
+#| fig-height: 3.5
+
+ggplot(rq5_importance, aes(x = reorder(Variable, Importance),
+                           y = Importance, fill = Selected)) +
+  geom_col(width = 0.7) +
+  coord_flip() +
+  scale_fill_manual(values = c("Selected" = secondary_color,
+                               "Not Selected" = comparison_color)) +
+  labs(x = NULL, y = "Variable Importance", fill = NULL) +
+  theme(legend.position = "bottom", panel.grid.major.y = element_blank())
+```
+
+<!-- ## Row {height="180px"} -->
+
+::: {.card title="Why These Four Predictors?"}
+
+Total rebounds already include offensive and defensive rebounds, so using all three would give rebounding extra weight in k-NN. Points and field goal attempts are also strongly related. Our exploratory tree and the distributions above support using **rebounds, blocks, assists and three-point attempts per 36 minutes**. The tree helps us choose features; it does not prove that these are the best possible features for k-NN.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+04 — MODEL DEVELOPMENT
+
+:::
+
+## Row {height="245px"}
+
+::: {.card title="Model Development" width="58%"}
+
+We use **k-nearest neighbors (k-NN)** to predict the most frequent position among the closest training players. We split by position into roughly **75% training** and **25% testing** data. We standardize the four predictors using the training means and standard deviations so that one statistic does not dominate simply because it has a larger scale.
+
+:::
+
+::: {.card title="Training and Testing Data" width="25%"}
+
+```{r}
+#| label: rq5-split-table
+
+knitr::kable(data.frame(
+  Position = levels(rq5_train_classes),
+  Training = as.vector(table(rq5_train_classes)),
+  Testing = as.vector(table(rq5_test_classes))
+), align = c("l", "r", "r"))
+```
+
+**`r nrow(rq5_train)` training players** and **`r nrow(rq5_test)` testing players**
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+05 — CROSS-VALIDATION & TUNING
+
+:::
+
+## Row {height="340px"}
+
+```{r}
+#| label: rq5-tuning-plot
+#| title: Choosing the Number of Neighbors
+#| fig-width: 15
+#| fig-height: 3.4
+
+ggplot(rq5_cv_results, aes(x = k, y = Error)) +
+  geom_line(color = secondary_color, linewidth = 0.85) +
+  geom_point(color = primary_color, size = 2) +
+  geom_vline(xintercept = rq5_k_best, color = accent_color,
+             linetype = "dashed", linewidth = 1) +
+  geom_point(data = rq5_cv_results %>% filter(k == rq5_k_best),
+           color = accent_color, size = 4) +
+  scale_x_continuous(breaks = c(1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)) +
+  scale_y_continuous(labels = scales::label_percent(accuracy = 1)) +
+  labs(subtitle = "Stratified 10-fold cross-validation",
+       x = "Number of Neighbors (k)", y = "Balanced Error Rate")
+```
+
+::: {.card title="Choosing k" width="37%"}
+
+We tested **k = 1 to 100** using **10 folds** of the training data. We scaled each validation fold using only the fitting fold's means and standard deviations.
+
+We chose the k with the highest mean balanced accuracy because the three positions are not equally represented.
+
+**Best k: `r rq5_k_best`**
+
+**CV balanced accuracy: `r sprintf("%.2f%%", 100 * max(rq5_cv_results$BalancedAccuracy))`**
+
+
+The test set was not used to tune k.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+06 — MODEL EVALUATION & RESULTS
+
+:::
+
+## Row {height="420px"}
+
+```{r}
+#| label: rq5-confusion-plot
+#| title: Test-Set Confusion Matrix
+#| fig-width: 5
+#| fig-height: 4
+#| dev.args: {bg: "transparent"}
+
+rq5_confusion_df <- as.data.frame(rq5_confusion_mat)
+
+colnames(rq5_confusion_df) <- c("Predicted", "Actual", "Count")
+
+ggplot(rq5_confusion_df,
+       aes(x = Actual, y = Predicted, fill = Count)) +
+  geom_tile(color = widget_color, linewidth = 1) +
+  geom_text(
+    aes(label = Count,
+        color = Count > max(Count) / 2),
+    size = 6,
+    fontface = "bold"
+  ) +
+  scale_color_manual(
+    values = c("TRUE" = "#FFFFFF",
+               "FALSE" = primary_color),
+    guide = "none"
+  ) +
+  scale_fill_gradient(
+    low = "#F0EBDD",
+    high = primary_color
+  ) +
+  scale_x_discrete(expand = expansion(add = 0)) +
+scale_y_discrete(limits = rev, expand = expansion(add = 0)) +
+  labs(subtitle = paste("k =", rq5_k_best),
+       x = "Actual Position",
+       y = "Predicted Position",
+       fill = "Count") +
+  dashboard_theme +
+theme(
+  panel.grid = element_blank(),
+  legend.position = "right",
+  legend.direction = "vertical",
+  plot.margin = margin(2, 2, 2, 2)
+)
+```
+
+::: {.card title="Classification Metrics" width="32%"}
+
+```{r}
+#| label: rq5-metrics-table
+
+knitr::kable(rq5_by.class, digits = 3)
+```
+
+
+- Sensitivity: Percentage of players in a position correctly identified.
+- Specificity: Percentage of players correctly ruled out for that position.
+- Balanced Accuracy (per position): Average of sensitivity and specificity.
+- Overall Balanced Accuracy: Average sensitivity across all three positions.
+:::
+
+<!-- ## Row {height="310px"} -->
+
+```{r}
+#| label: rq5-baseline-plot
+#| title: KNN vs. Majority-Class Baseline
+#| fig-width: 5
+#| fig-height: 5
+
+rq5_compare_long <- rq5_comparison %>%
+  pivot_longer(cols = c(Accuracy, BalancedAccuracy),
+               names_to = "Metric", values_to = "Value")
+rq5_compare_long$Metric <- factor(rq5_compare_long$Metric,
+  levels = c("Accuracy", "BalancedAccuracy"),
+  labels = c("Accuracy", "Balanced Accuracy"))
+
+ggplot(rq5_compare_long, aes(x = Metric, y = Value, fill = Model)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  geom_text(aes(label = sprintf("%.1f%%", 100 * Value)),
+            position = position_dodge(width = 0.8), vjust = -0.4,
+            size = 4.4, color = primary_color) +
+  scale_fill_manual(values = model_colors) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25),
+                     labels = scales::label_percent(accuracy = 1)) +
+  labs(x = NULL, y = "Test Performance", fill = NULL) +
+  theme(legend.position = "bottom")
+```
+
+::: {.card title="Comparing with the Baseline" width="20%"}
+
+Our baseline predicts **`r rq5_majority_class`** for every player because it is the most common position in the training data.
+
+```{r}
+#| label: rq5-comparison-table
+
+knitr::kable(data.frame(
+  Model = rq5_comparison$Model,
+  Accuracy = sprintf("%.2f%%", 100 * rq5_comparison$Accuracy),
+  `Balanced Accuracy` = sprintf("%.2f%%", 100 * rq5_comparison$BalancedAccuracy),
+  Error = sprintf("%.2f%%", 100 * rq5_comparison$Error),
+  check.names = FALSE
+))
+```
+
+k-NN improves balanced accuracy by **`r sprintf("%.2f", 100 * diff(rq5_comparison$BalancedAccuracy))` percentage points**.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+07 — DISCUSSION & LIMITATIONS
+
+:::
+
+## Row {height="235px"}
+
+::: {.card title="What Did We Find?" width="57%"}
+
+Our model correctly classified **`r sum(rq5_knn_classes == rq5_test_classes)` out of `r length(rq5_test_classes)` players**. Guards were the easiest to identify (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Guard", "Sensitivity"])`), followed by forwards (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Forward", "Sensitivity"])`) and centers (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Center", "Sensitivity"])`).
+
+The model does better than the baseline, so the four statistics do tell us something about position. However, a player's listed position cannot always be determined from their box scores alone.
+
+:::
+
+::: {.card title="Limitations"}
+
+- Only one season of data was used.
+- There are only **`r sum(rq5_test_classes == "Center")` centers** in the test set.
+- Players with limited minutes were excluded.
+- Initial EDA used the full dataset before the split; later feature analysis used training players only.
+- Box scores do not fully capture a player's role.
+
+:::
+
+# Q6 {#rq6}
+
+## Row {height="130px"}
+
+::: {.card title="Research Question 6"}
+
+Classification analysis to be added.
+
+:::
+
+# CONCLUSIONS
+
+## Row {height="150px"}
+
+::: {.card title="Research Question 5"}
+
+Player-level performance statistics can help distinguish positions, although the three positions overlap. The full team conclusions will be added once the remaining analyses are complete.
+
+:::
+
+# REFERENCES
+
+## Row {height="255px"}
+
+::: {.card title="Team Contributions" width="42%"}
+
+**Anya Agrawal:** RQ5 data preparation, EDA, k-NN classification and evaluation.
+
+**Cheyenne Erickson and Nathaniel Mertz:** Contributions to be completed by the team.
+
+:::
+
+::: {.card title="References"}
+
+- CMDA 4654: k-Nearest Neighbors, Parts 1 and 2; Classification Metrics, slides 30–33 and 71–73.
+- [Quarto Dashboard Documentation](https://quarto.org/docs/dashboards/)
+- [class](https://cran.r-project.org/package=class), [caret](https://cran.r-project.org/package=caret), [rpart](https://cran.r-project.org/package=rpart), [ggplot2](https://cran.r-project.org/package=ggplot2), [scales](https://cran.r-project.org/package=scales)
+- [SportsDataverse WNBA player box scores](https://github.com/sportsdataverse/wehoop-wnba-data/blob/main/docs/datasets/player_box.md)
+
+:::
