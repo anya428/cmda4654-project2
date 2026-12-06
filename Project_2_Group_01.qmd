@@ -531,7 +531,7 @@ Total rebounds already include offensive and defensive rebounds, so using all th
 
 :::
 
-## Row {height="245px"}
+## Row {height="260px"}
 
 ::: {.card title="Model Development" width="58%"}
 
@@ -775,11 +775,11 @@ Player-level performance statistics can help distinguish positions, although the
 
 :::
 
-::: {.card title="References"}
+::: {.card title="References"} 
 
-- CMDA 4654: k-Nearest Neighbors, Parts 1 and 2; Classification Metrics, slides 30–33 and 71–73.
+- CMDA 4654: k-Nearest Neighbors, Parts 1 and 2; Classification Metrics.
 - [Quarto Dashboard Documentation](https://quarto.org/docs/dashboards/)
-- [class](https://cran.r-project.org/package=class), [caret](https://cran.r-project.org/package=caret), [rpart](https://cran.r-project.org/package=rpart), [ggplot2](https://cran.r-project.org/package=ggplot2), [scales](https://cran.r-project.org/package=scales)
+- [class](https://cran.r-project.org/package=class), [caret](https://cran.r-project.org/package=caret), [rpart](https://cran.r-project.org/package=rpart), [ggplot2](https://cran.r-project.org/package=ggplot2)
 - [SportsDataverse WNBA player box scores](https://github.com/sportsdataverse/wehoop-wnba-data/blob/main/docs/datasets/player_box.md)
 
 :::
