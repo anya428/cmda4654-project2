@@ -1,0 +1,376 @@
+---
+title: "05_Classification"
+subtitle: "Project 2"
+author: "Anya Agrawal"
+date: "Dec 15, 2026"
+output:
+  pdf_document:
+    highlight: kate
+keep_tex: no
+number_sections: no
+html_document:
+  df_print: paged
+geometry: margin = 0.5in
+header-includes:
+- \usepackage{booktabs}
+- \usepackage{longtable}
+- \usepackage{array}
+- \usepackage{multirow}
+- \usepackage{wrapfig}
+- \usepackage{float}
+- \usepackage{colortbl}
+- \usepackage{pdflscape}
+- \usepackage{tabu}
+- \usepackage{threeparttable}
+- \usepackage{threeparttablex}
+- \usepackage[normalem]{ulem}
+- \usepackage{makecell}
+- \usepackage{xcolor}
+editor_options:
+  chunk_output_type: console
+documentclass: article
+urlcolor: blue
+---
+  
+<!-- The above is set to automatically compile to a .pdf file.   -->
+<!-- It will only succeed if LaTeX is installed. -->
+
+
+```{r setup, include=FALSE}
+# This is the setup chunk
+#  Here you can set global options for the entire document
+
+library(knitr) # I recommend doing this here
+
+library(MASS)
+library(ggplot2)
+library(patchwork)
+library(tidyverse)
+library(here)
+
+# Although you can call functions from a library using the following notation
+#  without loading the entire library.
+knitr::opts_chunk$set(echo = TRUE,
+                      comment = NA, # Recommended
+                      fig.path = "./figures/",  # Store all figures here in relative path (make the folder first)
+                      fig.align = "center",
+                      fig.width = 7,
+                      fig.height = 7,
+                      message = FALSE, # Turn off load messages
+                      warning = FALSE, # Turn off warnings
+                      R.options = list(width = 100))
+
+```
+
+\clearpage
+
+```{r include=FALSE}
+# You should not echo this chunk.
+# include=FALSE does more than echo=FALSE, it actually does: echo=FALSE, results='hide', message=FALSE, warning=FALSE, fig.show='hide'
+
+# You should set your working directory at the very beginning of your R Markdown file
+# setwd("~/Dropbox/teaching/FA2020/CMDA_4654/homework/homework1/")
+
+# In linux ~/ is shorthand for /home/username/
+# You should type things out properly for your system
+# Mac: /Users/username/Documents/CMDA4654/Lectures/Lecture_03/.../
+# Windows: C:/Users/username/Documents/etc/Lecture/Lecture_03/.../
+
+
+```
+
+```{r}
+library(class)
+library(caret)
+```
+
+# Data Preparation
+
+```{r}
+# wnba <- read.csv(here("data", "processed",
+#                      "player_box_2026_cleaned_V1.csv"))
+# 
+# rq5_players <- wnba %>%
+#   filter(did_not_play == "false", minutes > 0) %>%
+#   group_by(athlete_id, athlete_position_name) %>%
+#   summarise(
+#     minutes = sum(minutes),
+#     rebounds = sum(rebounds) / minutes * 36,
+#     blocks = sum(blocks) / minutes * 36,
+#     assists = sum(assists) / minutes * 36,
+#     three_point =
+#       sum(three_point_field_goals_attempted) / minutes * 36,
+#     .groups = "drop"
+#   )
+# 
+# rq5_final <- rq5_players %>%
+#   filter(minutes >= 36)
+# 
+# rq5_final$athlete_position_name <-
+#   factor(rq5_final$athlete_position_name)
+```
+
+```{r}
+# write.csv(rq5_final,
+#           here("data", "processed", "rq5_player_stats_2026.csv"),
+#           row.names = FALSE)
+```
+
+```{r}
+rq5_final <- read.csv(here("data", "processed",
+                          "aggregated_by_player.csv"))
+
+rq5_final$athlete_position_name <- factor(rq5_final$athlete_position_name)
+
+dim(rq5_final)
+str(rq5_final)
+table(rq5_final$athlete_position_name)
+```
+
+# Training and Testing Split
+
+```{r}
+set.seed(4654)
+
+train <- rq5_final %>%
+  group_by(athlete_position_name) %>%
+  slice_sample(prop = 0.75) %>%
+  ungroup()
+
+test <- rq5_final %>%
+  filter(!athlete_id %in% train$athlete_id)
+
+table(train$athlete_position_name)
+table(test$athlete_position_name)
+```
+
+```{r}
+# Store the training/testing data features
+predictors <- c("rebounds", "blocks",
+                "assists", "three_point")
+
+train_features <- train[, predictors]
+test_features <- test[, predictors]
+
+# Store the actual labels
+train_classes <- train$athlete_position_name
+test_classes <- test$athlete_position_name
+
+dim(train_features)
+dim(test_features)
+
+table(train_classes)
+table(test_classes)
+```
+
+# Standardization
+
+```{r}
+train_scaled <- scale(train_features)
+
+test_scaled <- scale(test_features,
+                     center = attr(train_scaled, "scaled:center"),
+                     scale = attr(train_scaled, "scaled:scale"))
+```
+
+```{r}
+# Verify standardization
+round(colMeans(train_scaled), 4)
+apply(train_scaled, 2, sd)
+
+round(colMeans(test_scaled), 4)
+apply(test_scaled, 2, sd)
+```
+
+
+# 10-Fold Cross-Validation
+
+```{r}
+set.seed(4654)
+
+folds <- numeric(nrow(train))
+
+for (position in levels(train_classes)) {
+  index <- which(train_classes == position)
+  folds[index] <- sample(rep(1:10, length.out = length(index)))
+}
+
+table(folds, train_classes)
+```
+
+```{r}
+balanced_accuracy <- function(pred, actual) {
+  bigtab <- table(pred, actual)
+  recall <- diag(bigtab) / colSums(bigtab)
+  mean(recall)
+}
+```
+
+```{r}
+cv_knn <- function(k) {
+  mean(sapply(1:10, function(v) {
+
+    fit.X <- scale(train_features[folds != v, ])
+
+    val.X <- scale(train_features[folds == v, ],
+                   center = attr(fit.X, "scaled:center"),
+                   scale = attr(fit.X, "scaled:scale"))
+
+    pred <- class::knn(train = fit.X,
+                       test = val.X,
+                       cl = train_classes[folds != v],
+                       k = k)
+
+    balanced_accuracy(pred, train_classes[folds == v])
+  }))
+}
+```
+
+# Hyperparameter Tuning
+
+```{r}
+set.seed(4654)
+
+k_cv <- 1:30
+
+cv_results <- data.frame(
+  k = k_cv,
+  BalancedAccuracy = sapply(k_cv, cv_knn)
+)
+
+k_best <- cv_results$k[which.max(cv_results$BalancedAccuracy)]
+
+k_best
+max(cv_results$BalancedAccuracy)
+
+cv_results
+```
+
+```{r}
+cv_results$Error <- 1 - cv_results$BalancedAccuracy
+
+ggplot(cv_results, aes(x = k, y = Error)) +
+  geom_line(color = "steelblue") +
+  geom_point(color = "steelblue") +
+  geom_vline(xintercept = k_best,
+             color = "red", linetype = "dashed") +
+  labs(title = "KNN Cross-Validation Error",
+       subtitle = "10-Fold Cross-Validation",
+       x = "Number of Neighbors (k)",
+       y = "Balanced Error Rate") +
+  theme_minimal()
+```
+
+# Final KNN Model
+
+```{r}
+set.seed(4654)
+
+knn_classes <- class::knn(train = train_scaled,
+                         test = test_scaled,
+                         cl = train_classes,
+                         k = k_best)
+
+knn_classes
+```
+
+```{r}
+confusion_mat <- table("predicted classes" = knn_classes,
+                       "actual classes" = test_classes)
+
+confusion_mat
+```
+
+# Model Evaluation
+
+```{r}
+# Accuracy
+sum(knn_classes == test_classes) / length(test_classes)
+
+# Error Rate
+sum(knn_classes != test_classes) / length(test_classes)
+
+# Multiclass Balanced Accuracy
+balanced_accuracy(knn_classes, test_classes)
+```
+
+```{r}
+knn.cm <- caret::confusionMatrix(data = knn_classes,
+                               reference = test_classes)
+
+knn.cm
+```
+
+```{r}
+# Overall statistics
+overall <- c("Accuracy", "Kappa", "AccuracyNull")
+round(knn.cm$overall[overall], 3)
+
+# Statistics by class
+stats <- c("Sensitivity", "Specificity", "Pos Pred Value",
+           "Balanced Accuracy")
+
+by.class <- t(round(knn.cm$byClass[, stats], 3))
+colnames(by.class) <- levels(train_classes)
+
+by.class
+```
+
+# Baseline Model
+
+```{r}
+table(train_classes)
+
+majority_class <- names(which.max(table(train_classes)))
+
+majority_class
+
+baseline_classes <- factor(
+  rep(majority_class, length(test_classes)),
+  levels = levels(train_classes)
+)
+
+baseline.cm <- caret::confusionMatrix(data = baseline_classes,
+                                    reference = test_classes)
+
+baseline.cm
+```
+
+# Model Comparison
+
+```{r}
+comparison <- data.frame(
+  Model = c("Baseline", "KNN"),
+  Accuracy = c(
+    mean(baseline_classes == test_classes),
+    mean(knn_classes == test_classes)
+  ),
+  BalancedAccuracy = c(
+    balanced_accuracy(baseline_classes, test_classes),
+    balanced_accuracy(knn_classes, test_classes)
+  )
+)
+
+comparison$Error <- 1 - comparison$Accuracy
+
+comparison
+```
+
+# Results Visualizations
+
+```{r}
+confusion_df <- as.data.frame(confusion_mat)
+
+colnames(confusion_df) <- c("Predicted", "Actual", "Count")
+
+ggplot(confusion_df, aes(x = Actual, y = Predicted, fill = Count)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = Count), size = 5) +
+  scale_fill_gradient(low = "white", high = "steelblue") +
+  labs(title = "KNN Confusion Matrix",
+       subtitle = paste("Testing Dataset ( k =", k_best,")"),
+       x = "Actual Position",
+       y = "Predicted Position") +
+  coord_equal() +
+  theme_minimal()
+```
