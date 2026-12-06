@@ -5,9 +5,14 @@
 library(GGally)
 library(ggplot2)
 library(dplyr)
+library(tree)
+library(randomForest)
+library(caret)
+library(tidyverse)
+library(knitr)
 ```
 
-# EDA
+# EDA - GO TO BOTTOM for 1 representative scatterplot for dashboard
 <!-- EDA to determine variables associated with win/lose --->
 
 ```{r, data-read}
@@ -77,6 +82,12 @@ wnba_team_2026 <- wnba_2026_clean %>%
 # team-level shooting percentages
 wnba_team_2026 <- wnba_team_2026 %>%
   mutate(
+    efg_pct = if_else(
+      field_goals_attempted > 0,
+      (field_goals_made + 0.5 * three_point_field_goals_made) /
+      field_goals_attempted,
+      NA_real_),
+    
     fg_pct = field_goals_made / field_goals_attempted,
 
     three_point_pct = three_point_field_goals_made /
@@ -136,11 +147,11 @@ ggpairs(
   data = wnba_team_2026,
   mapping = aes(color = team_winner),
   columns = c(
-    "fg_pct",
-    "three_point_pct",
-    "ft_pct",
-    "sc_fg_pct"
-  )
+  "fg_pct",
+  "three_point_pct",
+  "ft_pct",
+  "sc_fg_pct",
+  "efg_pct")
 ) +
   scale_color_manual(values = c("red", "blue")) +
   scale_fill_manual(values = c("red", "blue"))
@@ -157,7 +168,7 @@ ggpairs(
   scale_fill_manual(values = c("red", "blue"))
 ```
 
-```{r, export-data}
+```{r, export-data, eval=FALSE}
 write.csv(
   wnba_team_2026,
   "../data/processed/team_box_2026_cleaned_V1.csv",
@@ -166,4 +177,632 @@ write.csv(
 
 ```
 
+# Research Question: 
+Can we predict whether a team will win or lose its next game based on differences in performance statistics averaged over the previous five games for the team and its opponent?
+
+
+# Chosen Predictors:
 <!--- Choosing modeling features based on above eda --->
+
+**New Feature**: efg_pct is effective field-goal percentage. It adjusts regular FG% for the extra point a three-pointer is worth. Since total field goals made already includes threes, the formula adds half a make for each made three: (field goals made + 0.5 × threes made) / field goal attempts. For example, if we make one two and one three on four shots, our FG% is 50% and our eFG% is 62.5%. Free throws are excluded.
+
+For the decision tree and random forest, I selected effective field-goal percentage (efg_pct), defensive rebounds, three point percentage, assists, steals, home or away, and turnovers. These variables showed some of the clearest differences in the exploratory plots. Winners tended to shoot more efficiently, record more defensive rebounds and assists, and commit fewer turnovers. To predict each game, we will calculate these features using only games played before tip-off.
+
+The tree will use feature stats averaged from the last 5 games and the home_away status of the current game.
+
+## Iteration 3 predictors (FINAL):
+so when making my tree, the complexity was promising for over CV pruning, however, CV pruning suggested 1 branch! just like my initial model. At first, using the average of the past 5 games seemed to help. But it did'nt on unseen data. I believe the model needs some way to know or take into account the opponents stats from the last 5 games. So instead of the average of performance statistics from the last 5 games, I will use the Differenced average of the last 5 games for the current teams. This way one stat will be positive and the other will be negative, giving an indication of who did better (or worse) in that particular statistic. 
+
+# Data Used
+
+## wnba_team_2026 data:
+
+sums numerical statistics per game per team. Instead of on the player level it is on the team/game level. player level factors/strings are left out, like ejected for example, while team level factors/strings such as team name are kept.
+
+## modeling data (wnba_model):
+
+The team-level WNBA dataset was restructured to predict game outcomes using each team's performance over its previous five games. Games were ordered chronologically within each team, and rolling statistics were calculated for effective field goal percentage, defensive rebounds, assists, turnovers, steals, and three-point shooting percentage. These statistics were shifted by one game to prevent the current game's performance from being used as a predictor. Of the original 708 team-game observations, 77 were excluded because they lacked the required five previous games. This included the first five games for each of the 15 WNBA teams (75 observations) and the single observations for TEAM SPOON and TEAM COOP (2 observations). No additional observations were removed due to missing rolling statistics, missing home/away information, or games occurring on the same date as the team's preceding game. The resulting dataset contains 631 team-game observations, with predictors representing performance before each game. Finally, team_winner and home_away were converted to factors for classification.
+
+To incorporate the relative strengths of opposing teams, each team's previous five-game statistics were matched with its opponent's statistics using the shared game ID. Six additional predictors were created by subtracting the opponent's rolling statistics from the team's corresponding statistics, measuring relative shooting efficiency, defensive rebounds, assists, turnovers, steals, and three-point shooting percentage. This allows the models to account for differences in recent performance between competing teams rather than evaluating each team independently. Of the 631 observations remaining after the initial filtering, 7 additional observations were excluded because their opponents lacked the required five previous games, resulting in missing values for all six difference predictors. These observations occurred between May 20 and May 24, 2026. The final modeling dataset therefore contains **624** team-game observations representing 312 complete matchups, with both teams' recent performance available for comparison. All original predictors were retained for further analysis, and team_winner and home_away were converted to factors for classification.
+
+```{r, modeing data}
+
+prior_five_sum <- function(x) {
+  # A team needs five prior games plus the game being predicted
+  if (length(x) <= 5L) {
+    return(rep(NA_real_, length(x)))
+  }
+
+  rolling_sum <- stats::filter(x, rep(1, 5), sides = 1)
+  dplyr::lag(as.numeric(rolling_sum))
+}
+
+# Calculate each team's previous five-game statistics
+wnba_history <- wnba_team_2026 %>%
+  mutate(game_date = as.Date(game_date)) %>%
+  group_by(team_id) %>%
+  arrange(game_date, game_id, .by_group = TRUE) %>%
+  mutate(
+    previous_game_date = lag(game_date),
+
+    last5_efg_pct =
+      (prior_five_sum(field_goals_made) +
+         0.5 * prior_five_sum(three_point_field_goals_made)) /
+      prior_five_sum(field_goals_attempted),
+
+    last5_defensive_rebounds =
+      prior_five_sum(defensive_rebounds) / 5,
+
+    last5_assists =
+      prior_five_sum(assists) / 5,
+
+    last5_turnovers =
+      prior_five_sum(turnovers) / 5,
+
+    last5_steals =
+      prior_five_sum(steals) / 5,
+
+    last5_three_point_pct =
+      prior_five_sum(three_point_field_goals_made) /
+      na_if(prior_five_sum(three_point_field_goals_attempted), 0)
+  ) %>%
+  ungroup()
+
+# Create opponent statistics for matching by game
+opponent_stats <- wnba_history %>%
+  select(
+    game_id,
+    opponent_id = team_id,
+    opponent_last5_efg_pct = last5_efg_pct,
+    opponent_last5_defensive_rebounds = last5_defensive_rebounds,
+    opponent_last5_assists = last5_assists,
+    opponent_last5_turnovers = last5_turnovers,
+    opponent_last5_steals = last5_steals,
+    opponent_last5_three_point_pct = last5_three_point_pct
+  )
+
+# filtering, plus opponent comparisons
+wnba_model <- wnba_history %>%
+  filter(
+    previous_game_date < game_date,
+    !is.na(last5_efg_pct),
+    !is.na(last5_steals),
+    !is.na(last5_three_point_pct),
+    !is.na(home_away)
+  ) %>%
+
+  # Match opponent using the same game_id but a different team_id
+  left_join(
+    opponent_stats,
+    by = "game_id"
+  )  %>%
+  filter(team_id != opponent_id) %>%
+
+  # Calculate team minus opponent differences
+  mutate(
+    last5_efg_diff =
+      last5_efg_pct - opponent_last5_efg_pct,
+
+    last5_defensive_rebounds_diff =
+      last5_defensive_rebounds -
+      opponent_last5_defensive_rebounds,
+
+    last5_assists_diff =
+      last5_assists - opponent_last5_assists,
+
+    last5_turnovers_diff =
+      last5_turnovers - opponent_last5_turnovers,
+
+    last5_steals_diff =
+      last5_steals - opponent_last5_steals,
+
+    last5_three_point_pct_diff =
+      last5_three_point_pct - opponent_last5_three_point_pct,
+
+    team_winner = factor(team_winner),
+    home_away = factor(home_away)
+  ) %>%
+  
+  # # Keep only observations with complete opponent-relative predictors
+  filter(
+    if_all(ends_with("_diff"), ~ !is.na(.x))
+  )
+```
+
+```{r, model-data-check}
+# Count missing opponent statistics
+colSums(is.na(
+  wnba_model %>%
+    select(starts_with("opponent_last5_"))
+))
+
+# Identify observations with missing opponent statistics
+wnba_model %>%
+  filter(is.na(opponent_last5_efg_pct)) %>%
+  select(game_id, team_id, opponent_id, game_date)
+
+
+```
+
+# Splitting data: 
+
+chronological 70/30 split to preserve the time and ordering of games.First, each unique game_id was counted once to ensure that matchups were not double-counted when determining the cutoff date. The cumulative proportion of eligible games was then calculated for each date, and August 14, 2026 was selected as the date closest to the desired 70% training proportion. All team-game observations on or before this date were assigned to the training set, while observations after this date were assigned to the testing set. This resulted in 222 distinct games in training (444 teams played) and 97 distinct games in testing(194 teams played), representing approximately 69.6% and 30.4% of the 319 eligible games, respectively. By splitting chronologically and keeping all observations from the same game together, the approach avoids sharing game outcomes across the training and testing sets and better reflects predicting future games using historical data.
+
+```{r, split modeling data}
+# Count each matchup once when choosing the cutoff date
+games_by_date <- wnba_model %>%
+  distinct(game_id, game_date) %>%
+  count(game_date, name = "games") %>%
+  arrange(game_date) %>%
+  # Calculate the share of all eligible games played through each date
+  mutate(train_share = cumsum(games) / sum(games))
+
+# Pick the date that gets closest to 70% of games in training
+cutoff <- games_by_date$game_date[
+  which.min(abs(games_by_date$train_share - 0.70))
+]
+
+train_id <- which(wnba_model$game_date <= cutoff)
+wnba_train <- wnba_model[train_id, ]
+wnba_test  <- wnba_model[-train_id, ]
+
+# Print the cutoff and the number of distinct matchups in each set cutoff
+cutoff
+n_distinct(wnba_train$game_id)
+n_distinct(wnba_test$game_id)
+
+```
+# Building Tree and Random forest (before pruning Tree and tuning Random Forest Parameter) with simple diagnostics:
+
+my first tree was way too small (one branch only) indicating that I am missing important relationships, so i added two features that I did not have initially: home_or_away and three_point_pct. Now the tree is much more complicated. Next, I will conduct CV prunning to make sure it is not overfitting using cv.tree() and prune.tree() to do cost-complexity pruning like in Tree Notes Pt. 2.
+
+According to Tree Notes pt. 3 "Random forest avoid the need for CV". Random Forests reduce prediction variance by combining many trees built on different bootstrap samples and using random subsets of predictors at each split. Instead we look at out-of-bag error (OOB), which estimates prediction error using observations excluded from each tree's bootstrap sample. Use mtry as the Random Forest tuning parameter and select it using OOB without CV. Next, i will tune this paramter using mtry. currently it used its default which is the square root of the number of predictors. 
+
+```{r, build-tree-randomForest}
+# Use the previous 5 game's stats to predict whether the team wins the current game
+win_formula <- team_winner ~
+  last5_efg_diff +
+  last5_defensive_rebounds_diff +
+  last5_assists_diff +
+  last5_turnovers_diff +
+  last5_steals_diff +
+  last5_three_point_pct_diff +
+  home_away
+  
+
+#Fit a single classification tree using the training data
+wnba_tree <- tree(win_formula, data = wnba_train)
+
+# Fit a random forest using the same predictors and training data
+set.seed(4654)
+wnba_rf <- randomForest(win_formula, data = wnba_train)
+
+# Print the single tree's splits
+wnba_tree  # Print the tree splits
+
+# Predict win or loss for each team row in the same test set
+tree_pred <- predict(wnba_tree, newdata = wnba_test, type = "class")
+rf_pred <- predict(wnba_rf, newdata = wnba_test)
+
+# Calculate the proportion of test rows each model classified correctly
+rf_accuracy <- mean(tree_pred == wnba_test$team_winner)
+tree_accuracy <- mean(rf_pred == wnba_test$team_winner)
+
+# confusion matrices
+cm_rf <- confusionMatrix(
+  data = rf_pred,
+  reference = wnba_test$team_winner
+)
+cm_rf
+cm_rf$byClass["Balanced Accuracy"]
+
+cm_tree <- confusionMatrix(
+  data = tree_pred,
+  reference = wnba_test$team_winner
+)
+cm_tree
+cm_tree$byClass["Balanced Accuracy"]
+
+# no information rate / baseline
+nir <- max(prop.table(table(wnba_test$team_winner)))
+
+# compare nir to accuracy on both models
+c(RF_Accuracy = rf_accuracy, Tree_Accuracy = tree_accuracy,  No_Information_Rate = nir)
+
+#plot tree
+plot(wnba_tree, type = "uniform", lwd = 2)
+text(wnba_tree, cex = 1.3)
+```
+
+
+
+# Choosing tree size with CV Pruning.
+
+
+I will conduct CV prunning to make sure it is not overfitting using cv.tree() and prune.tree() to do cost-complexity pruning like in Tree Notes Pt. 2.
+
+**Instruction Requirements here:** Show the pruned tree itself and explain how you chose its size. 
+
+```{r, tree-tuning}
+
+# remember o.g tree already built called wnba_tree
+# how many nodes does the tree have?
+summary(wnba_tree) # 8 nodes
+
+# perform 10 fold CV, repeat 50 times and average
+set.seed(4654)
+wnba_cv <- map(1:50, \(r) cv.tree(wnba_tree, K = 10)) # 50 runs, each with a new random split into 10 folds
+# average CV deviance for each size
+wnba_dev <- tibble(size = wnba_cv[[1]]$size, cv_dev = rowMeans(sapply(wnba_cv, \(cv) cv$dev)))
+wnba_size <- wnba_dev$size[which.min(wnba_dev$cv_dev)] # size with the lowest average CV deviance
+
+wnba_dev
+#print prunned tree size 4
+wnba_size
+
+
+#prune the tree
+wnba.pruned <- prune.tree(wnba_tree, best = wnba_size)
+
+# requirement 1: show prunned tree itself
+plot(wnba.pruned, type = "uniform", lwd = 2)
+text(wnba.pruned, cex = 1.4, digits = 3) # leaf means to 3 significant digits
+
+# copying plot to make better labels without changing data
+tree_plot <- wnba.pruned
+
+# Shorten predictor names in the plotted labels
+tree_plot$frame$var <- sub(
+  "last5_turnovers_diff",
+  "Turnover difference",
+  tree_plot$frame$var,
+  fixed = TRUE
+)
+
+tree_plot$frame$var <- sub(
+  "home_away",
+  "Home/Away",
+  tree_plot$frame$var,
+  fixed = TRUE
+)
+
+# Plot
+plot(tree_plot, type = "uniform", lwd = 2)
+text(tree_plot, pretty = 0, cex = 1.0)
+```
+**interpretation:**
+all numbers interpreting as rolling average from last 5 games (except for home vs. away)
+
+- branch 1: 
+    - True (left): The team averages more than 5 fewer turnovers per game than its opponent.
+    - False (right): The team averages at least 5 fewer turnovers or anything worse (difference >= −5).
+  
+- branch 2:
+    - True (left): The team's turnover difference is between −5 (inclusive) and 5 (exclusive). ie. the team averages between 5                       fewer turnovers and less than 5 more turnovers than its opponent.
+    - False (right): The team averages 5 or more turnovers per game above its opponent.
+
+- branch 3:
+    - True (left): the team is playing away
+    - False (right): the team is playing home
+    
+```{r, tree-prune-test}
+
+wnba_train %>%
+  mutate(
+    region = case_when(
+      last5_turnovers_diff < -5 ~ "Turnover advantage",
+      last5_turnovers_diff >= 5 ~ "Turnover disadvantage",
+      home_away == "home" ~ "Similar turnovers, home",
+      TRUE ~ "Similar turnovers, away"
+    )
+  ) %>%
+  group_by(region) %>%
+  summarise(
+    n = n(),
+    win_rate = mean(as.character(team_winner) == "true"),
+    .groups = "drop"
+  )
+```
+**requirement 2:** explain how you chose the tree size. 
+
+To select the optimal tree size, we performed 10-fold cross-validation 50 times on the training data and averaged the CV deviance for each candidate tree size across all 50 runs. The tree with 4 terminal nodes (leaves) had the lowest average CV deviance and was therefore selected for pruning.
+
+# Compare Pruned Tree with NIR (later compare with Random Forest too)
+
+**Evaluating Your Models Requirement: (for classification) **
+The no-information rule, which predicts the most common class for every observation
+
+To establish a baseline for classification performance, we used the No-Information Rule (NIR), which predicts the most frequent class (false) in the training data for every observation. The baseline was evaluated on the test set using classification accuracy and balanced accuracy. This provides a reference for determining whether the pruned classification tree and random forest improve predictive performance over a model that does not use any predictors.
+
+Balanced accuracy is close to accuracy because test set contains equal numbers of wins and losses.
+
+```{r, establishing-baseline}
+
+# Find the most common class in the training data
+majority_class <- names(which.max(table(wnba_train$team_winner))) #false
+
+nir_pred <- factor(
+  rep(majority_class, nrow(wnba_test)),
+  levels = levels(wnba_train$team_winner)
+)
+
+# Calculate test accuracy
+nir_accuracy <- mean(nir_pred == wnba_test$team_winner)
+
+majority_class
+nir_accuracy
+
+# Predictions from the pruned tree
+tree_pred <- predict(
+  wnba.pruned,
+  newdata = wnba_test,
+  type = "class"
+)
+
+# Compare test-set accuracy and balanced accuracy
+data.frame(
+  Model = c("No-Information Rule", "Pruned Classification Tree"),
+  Accuracy = c(
+    nir_accuracy,
+    mean(tree_pred == wnba_test$team_winner)
+  ),
+  Balanced_Accuracy = c(
+    confusionMatrix(nir_pred, wnba_test$team_winner)$byClass["Balanced Accuracy"],
+    confusionMatrix(tree_pred, wnba_test$team_winner)$byClass["Balanced Accuracy"]
+  )
+)
+```
+The pruned classification tree achieved a test accuracy and balanced accuracy of 62.23%, outperforming the No-Information Rule baseline of 50% by 12.23 percentage points. The equal accuracy and balanced accuracy values reflect the balanced distribution of wins and losses in the test set. These results suggest that the opponent-relative performance statistics and home/away information provide predictive value beyond the baseline. 
+
+# Tune Random Forest using the mtry paramter with OOB
+According to Tree Notes pt. 3 "Random forest avoid the need for CV". Random Forests reduce prediction variance by combining many trees built on different bootstrap samples and using random subsets of predictors at each split. Instead we look at out-of-bag error (OOB), which estimates prediction error using observations excluded from each tree's bootstrap sample. Use mtry as the Random Forest tuning parameter and select it using OOB without CV. Next, i will tune this paramter using mtry. currently it used its default which is the square root of the number of predictors. 
+
+**random forest requirements:**  report the out-of-bag error, the number of variables tried at each split (mtry), and a variable importance plot.
+
+```{r, tune-random-forest}
+# remember current fit is called rf_pred
+set.seed(4654)
+
+mtry_grid <- 1:7
+
+oob_by_mtry <- map(mtry_grid, \(m) {
+  fit <- randomForest(win_formula, data = wnba_train, mtry = m, ntree = 200)
+  tibble(mtry = m, oob_error = tail(fit$err.rate[, "OOB"], 1)) # OOB error after the last tree
+}) |> list_rbind()
+oob_by_mtry
+
+```
+
+To select the optimal mtry parameter, we fitted random forests using values from 1 to 7 and compared their out-of-bag (OOB) misclassification errors. The lowest OOB error was 39.45%, obtained with mtry = 2. Therefore, we selected mtry = 2 for the final random forest model.
+
+```{r, variable-importance-plot}
+# plot random forest using chosen mtry
+final_rf <- randomForest(win_formula, data = wnba_train, mtry = 2, ntree = 200, importance = TRUE)
+
+#variable importance plot
+imp <- importance(final_rf, type = 1, scale = FALSE) |> as.data.frame() |> rownames_to_column("variable") |> rename(DecreaseAccuracy = MeanDecreaseAccuracy)
+
+ggplot(imp, aes(x = DecreaseAccuracy, y = fct_reorder(variable, DecreaseAccuracy))) + geom_col(fill = '#861F41') +
+  scale_y_discrete(labels = c(
+    "last5_turnovers_diff" = "Turnovers",
+    "last5_three_point_pct_diff" = "Three-Point FG%",
+    "home_away" = "Home/Away",
+    "last5_efg_diff" = "Effective FG%",
+    "last5_steals_diff" = "Steals",
+    "last5_assists_diff" = "Assists",
+    "last5_defensive_rebounds_diff" = "Defensive Rebounds"
+  )) +
+  labs(x = "Decrease in OOB Accuracy When Variable is shuffled", y = NULL, title = "Random Forest Variable Importance") + theme_minimal()
+```
+The random forest variable importance plot indicates that turnover difference is the most important predictor, producing the largest decrease in out-of-bag (OOB) accuracy when shuffled. Three-point shooting percentage difference and home/away status are the next most important predictors, followed by effective field goal percentage difference. Steals difference contributes relatively little, while assists difference and defensive rebounds difference have negative importance values, suggesting limited additional predictive information in the fitted model. These findings are partially consistent with the pruned classification tree, which also identified turnover difference and home/away status as important predictors. However, unlike the random forest, the pruned tree did not use three-point shooting percentage difference. This suggests that the random forest may capture additional predictive information from this variable that was not retained in the simpler, pruned tree.
+
+now we will compare to see which one (pruned tree or tuned random forest) predict better and how they compare to the baseline no information rate.
+
+# Compare both Pruned Tree and Tuned Random Forest test set performance against each other and Baseline
+
+**Requirements:** 
+
+
+- 1) Compare the test-set performance of the two models and explain what the forest gains, and what it costs in interpretability, relative to the single tree. 
+
+- 2) For every research question, report honest predictive performance (on a test set or by cross-validation, never training error alone), and compare it with an appropriate baseline. 
+
+**suggested baseline**: The no-information rule, which predicts the most common class for every observation
+
+**suggested metrics**: A confusion matrix, test accuracy or error rate, and sensitivity and specificity. When the classes are imbalanced, also report balanced accuracy or AUC, since accuracy alone can look good while the model misses the smaller class. (in my case classes are balanced)
+
+```{r, comparison-code}
+# I already calculated predictions on test data for pruned tree
+# Predictions from the pruned tree in above code:
+# tree_pred <- predict(
+#   wnba.pruned,
+#   newdata = wnba_test,
+#   type = "class"
+# )
+
+# baseline also calculated earlier as:
+# majority_class <- names(which.max(table(wnba_train$team_winner))) #false
+
+# nir_pred <- factor(
+#   rep(majority_class, nrow(wnba_test)),
+#   levels = levels(wnba_train$team_winner)
+# )
+
+# nir_accuracy <- mean(nir_pred == wnba_test$team_winner)
+
+# majority_class
+# nir_accuracy
+
+# get predictions for tuned random forest
+forest_pred <- predict(
+  final_rf,
+  newdata = wnba_test,
+  type = "class"
+)
+
+# confusion matrix for all three models: pruned tree, tuned rf, baseline
+cm_nir <- confusionMatrix(
+  nir_pred, wnba_test$team_winner, positive = "true"
+)
+
+cm_tree <- confusionMatrix(
+  tree_pred, wnba_test$team_winner, positive = "true"
+)
+
+cm_forest <- confusionMatrix(
+  forest_pred, wnba_test$team_winner, positive = "true"
+)
+
+# combine metrics into one table
+# dont need balanced accuracy since classes are balanced in test
+model_comparison <- data.frame(
+  Model = c(
+    "No-Information Rule",
+    "Pruned Classification Tree",
+    "Tuned Random Forest"
+  ),
+  Accuracy = c(
+    cm_nir$overall["Accuracy"],
+    cm_tree$overall["Accuracy"],
+    cm_forest$overall["Accuracy"]
+  ),
+  Sensitivity = c(
+    cm_nir$byClass["Sensitivity"],
+    cm_tree$byClass["Sensitivity"],
+    cm_forest$byClass["Sensitivity"]
+  ),
+   Specificity = c(
+    cm_nir$byClass["Specificity"],
+    cm_tree$byClass["Specificity"],
+    cm_forest$byClass["Specificity"]
+  ))
+
+#round for dashboard / might be better as knitter table? not sure
+model_comparison[-1] <- round(model_comparison[-1], 3)
+
+kable(
+  model_comparison,
+  caption = "Test-Set Performance Comparison of Pruned Tree and Tuned Random Forest Models",
+  col.names = c("Model", "Accuracy", "Sensitivity", "Specificity"),
+  align = c("l", "c", "c", "c"),
+  digits = 3
+)
+```
+
+Both models outperformed the No-Information Rule (NIR) baseline of 50% test accuracy. The pruned classification tree achieved 62.2% accuracy, while the tuned random forest achieved 61.2%, exceeding the baseline by 12.2 and 11.2 percentage points, respectively. Both models had a sensitivity of 61.7%, indicating equal performance in correctly identifying wins. However, the pruned tree had a slightly higher specificity (62.8% versus 60.6%), indicating better performance in correctly identifying losses.
+
+Although the random forest can capture more complex relationships by combining predictions from 200 trees and considering multiple predictors, it did not improve test-set accuracy over the pruned tree. The forest also sacrifices interpretability, as its predictions cannot be summarized by a single set of decision rules. In contrast, the pruned tree uses only turnover difference and home/away status across four terminal nodes, making its predictions easier to explain. Overall, the pruned classification tree provided slightly better predictive performance while remaining considerably more interpretable.
+
+# Research Question Answer: 
+
+recent opponent relative performance statistics provide useful but moderate predictive ability, with both models correctly classifying approximately 61–62% of team-game outcomes which is better than a 50% chance or predicting right. 
+
+# Representative EDA for Dashboard:
+
+```{r, final-eda-plot}
+ggplot(
+  wnba_train,
+  aes(
+    x = last5_turnovers_diff,
+    y = last5_three_point_pct_diff,
+    color = team_winner
+  )
+) +
+  geom_point(alpha = 0.6, size = 2) +
+  scale_color_manual(
+    values = c("false" = "#E41A1C", "true" = "#377EB8"),
+    labels = c("Loss", "Win"),
+    name = "Game Outcome"
+  ) +
+  labs(
+    title = "Recent Performance Differences by Game Outcome",
+    x = "Difference in Average Turnovers (Previous 5 Games)",
+    y = "Difference in 3-Point FG% (Previous 5 Games)",
+    caption = "Differences represent team statistics minus opponent statistics."
+  ) +
+  theme_minimal()
+
+```
+```{r, second-eda-plot}
+wnba_train %>%
+  select(
+    team_winner,
+    last5_efg_diff,
+    last5_defensive_rebounds_diff,
+    last5_assists_diff,
+    last5_steals_diff
+  ) %>%
+  pivot_longer(
+    cols = -team_winner,
+    names_to = "predictor",
+    values_to = "difference"
+  ) %>%
+  mutate(
+    predictor = recode(
+      predictor,
+      last5_efg_diff = "Effective FG%",
+      last5_defensive_rebounds_diff = "Defensive Rebounds",
+      last5_assists_diff = "Assists",
+      last5_steals_diff = "Steals"
+    )
+  ) %>%
+  ggplot(aes(
+    x = team_winner,
+    y = difference,
+    fill = team_winner
+  )) +
+  geom_boxplot(alpha = 0.7) +
+  facet_wrap(~ predictor, scales = "free_y") +
+  scale_fill_manual(
+    values = c("false" = "#E41A1C", "true" = "#377EB8")
+  ) +
+  scale_x_discrete(labels = c("false" = "Loss", "true" = "Win")) +
+  labs(
+    title = "Recent Performance Differences by Game Outcome",
+    x = "Game Outcome",
+    y = "Difference in Previous Five-Game Averages",
+    caption = "Differences are calculated as the team's previous five-game average minus the opponent's previous five-game average."
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+
+```
+I dont really like these, plus they don't tell the same story I took since they show my engineered features. I want to show the original data I chose from and then verbally EXPLAIN how i got to the engineered features which was:
+
+using only last games data gave baseline accuracy, so then i decided to average the last 5 which was good until i did 10-fold CV to prune the tree and produced a tree with only 1 branch based on minimizing deviance. So , then i decided to add in information about the opponent as well by differencing those averages between team and opponent. 
+
+here is a better plot
+```{r, eda-presentation, fig.width=10, fig.height=5}
+
+stat_labels <- c(
+  efg_pct = "Effective FG%",
+  three_point_pct = "3-Point FG%",
+  defensive_rebounds = "Defensive rebounds",
+  assists = "Assists",
+  turnovers = "Turnovers",
+  steals = "Steals"
+)
+
+wnba_team_2026 %>%
+  mutate(outcome = factor(team_winner, c("false", "true"), c("Loss", "Win"))) %>%
+  filter(!is.na(outcome)) %>%
+  pivot_longer(all_of(names(stat_labels)), names_to = "stat", values_to = "value") %>%
+  filter(is.finite(value)) %>%
+  mutate(stat = factor(stat, levels = names(stat_labels), labels = stat_labels)) %>%
+  ggplot(aes(value, fill = outcome)) +
+  geom_density(alpha = 0.4, linewidth = 0.35) +
+  facet_wrap(~ stat, ncol = 3, scales = "free") +
+  scale_fill_manual(values = c(Loss = "red", Win = "blue")) +
+  labs(title = "Team-game statistics by outcome",
+       x = NULL, y = "Density", fill = "Game outcome") +
+  theme(legend.position = "bottom") + 
+  theme_minimal()
+
+```
+
+I explored a wider range of box-score stats and compared their distributions for wins and losses. The six shown here were among those with the clearest differences, especially the two shooting percentages. That helped me decide which stats to carry into the pregame model.
+
+My first model used each team’s most recent game and performed about as well as the baseline. To smooth out game-to-game variation, I then averaged each team’s rebounds, assists, turnovers, and steals over its previous five games. I calculated the shooting percentages from the shooting totals across those same five games. That version looked promising at first, but 10-fold cross-validation showed that the tree with the lowest deviance made no splits.
+
+That led me to include the opponent’s recent performance. I subtracted the opponent’s five-game averages and shooting percentages from the team’s corresponding figures. For example, if a team averaged 12 turnovers and its upcoming opponent averaged 15, the turnover difference was −3. This lead to more a complex tree that was able to be pruned to protect against overfitting.
