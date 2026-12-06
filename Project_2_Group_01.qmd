@@ -112,7 +112,7 @@ TBD
 
 :::
 
-# Reg. Tree/RF {#rq1}
+# REG TREE/RF {#rq1}
 
 ## Row {height="130px"}
 
@@ -122,7 +122,7 @@ TBD
 
 :::
 
-# Q2 {#rq2}
+# MULT LIN REG {#rq2}
 
 ## Row {height="130px"}
 
@@ -132,7 +132,7 @@ TBD
 
 :::
 
-# Q3 {#rq3}
+# kNN REG {#rq3}
 
 ## Row {height="130px"}
 
@@ -142,7 +142,7 @@ TBD
 
 :::
 
-# Class. Tree/RF {#rq4}
+# CLASS TREE/RF {#rq4}
 
 ## Row {height="130px"}
 
@@ -152,7 +152,7 @@ TBD
 
 :::
 
-# k-NN {#rq5}
+# CLASS kNN {#rq5}
 
 ```{r}
 #| label: rq5-setup
@@ -743,7 +743,7 @@ The model does better than the baseline, so the four statistics do tell us somet
 
 :::
 
-# Q6 {#rq6}
+# LOG REG {#rq6}
 
 ## Row {height="130px"}
 
