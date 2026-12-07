@@ -1,0 +1,511 @@
+---
+title: "WNBA Performance Analytics"
+author: "Nathaniel Mertz"
+format:
+  dashboard:
+    theme: cosmo
+    orientation: rows
+    scrolling: true
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+include-in-header:
+  text: |
+    <style>
+      body {quarto::quarto_render("Logistic_Regression_Standalone.qmd")
+        background: #E9E5DB;
+        color: #303D35;
+        font-size: 26px;
+      }
+      #quarto-dashboard-header .navbar {
+        background: #293E34;
+        padding: 12px 16px;
+      }
+      .navbar-title {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+      }
+      .navbar-title-text a {
+        color: #FFFDF7;
+        font-size: 28px;
+        font-weight: bold;
+      }
+      .navbar-author {
+        color: #E2DED2;
+        font-size: 16px;
+        margin: 0;
+        padding: 0;
+      }
+      .navbar-collapse {
+        justify-content: flex-end;
+      }
+      .navbar-nav {
+        margin-left: auto !important;
+        margin-right: 0 !important;
+      }
+      .navbar .nav-link {
+        color: #FFFDF7 !important;
+        font-size: 18px;
+        white-space: nowrap;
+      }
+      .navbar .nav-link.active {
+        background: #526956;
+      }
+      .card {
+        background: #FFFDF7;
+        border: 1px solid #D5D7CD;
+        border-radius: 6px;
+      }
+      .card-header {
+        background: #DFE6DA;
+        color: #293E34;
+        font-size: 24px;
+        font-weight: bold;
+      }
+      .card-body {
+        padding: 12px 16px;
+        font-size: 21px;
+        line-height: 1.5;
+      }
+      .card-body p,
+      .card-body li {
+        font-size: 21px;
+      }
+      .card-body table {
+        font-size: 19px;
+      }
+      .section-header {
+        background: #526956 !important;
+        color: #FFFDF7;
+        border: 0;
+        font-size: 32px;
+        font-weight: bold;
+        text-align: center;
+      }
+      .section-header .card-body,
+      .metric .card-body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+      .section-header .card-body p {
+        font-size: 32px;
+      }
+      .section-header p,
+      .metric p {
+        margin: 0;
+      }
+      .metric strong {
+        font-size: 80px;
+        font-weight: 700;
+        color: #293E34;
+      }
+    </style>
+---
+
+```{r}
+#| label: setup
+#| include: false
+
+library(knitr)
+library(tidyverse)
+library(here)
+library(scales)
+library(car)
+library(pROC)
+
+primary_color <- "#293E34"
+secondary_color <- "#526956"
+accent_color <- "#B65F43"
+comparison_color <- "#C1A16B"
+neutral_color <- "#E0E6DA"
+widget_color <- "#FFFDF7"
+
+position_colors <- c("Center" = accent_color,
+                     "Forward" = comparison_color,
+                     "Guard" = secondary_color)
+model_colors <- c("Baseline" = comparison_color,
+                  "KNN" = primary_color)
+
+dashboard_theme <- theme_minimal(base_size = 17) +
+  theme(
+    text = element_text(color = primary_color),
+    axis.text = element_text(color = primary_color),
+    axis.title = element_text(color = primary_color),
+    strip.text = element_text(face = "bold", color = primary_color),
+    plot.background = element_rect(fill = widget_color, color = NA),
+    panel.grid.major = element_line(color = "#DFE2DA"),
+    panel.grid.minor = element_blank(),
+    legend.position = "bottom"
+  )
+
+theme_set(dashboard_theme)
+```
+
+
+# Logistic Reg. {#rq6}
+
+```{r}
+#| label: rq6-setup
+#| include: false
+
+rq6_raw <- read.csv(here("data", "processed", "player_box_2026_cleaned_V1.csv"))
+rq6_data <- rq6_raw %>%
+  filter(did_not_play == "false", game_id != 401857320) %>%
+  mutate(game_date = as.Date(game_date),
+         double_double = as.integer(((points >= 10) + (rebounds >= 10) +
+           (assists >= 10) + (steals >= 10) + (blocks >= 10)) >= 2))
+rq6_data <- rq6_data %>% group_by(athlete_id) %>%
+  arrange(game_date, game_id, .by_group = TRUE) %>%
+  mutate(across(c(points, rebounds, assists, minutes, steals, blocks,
+                  turnovers, double_double),
+    ~ (lag(.x, 1) + lag(.x, 2) + lag(.x, 3) + lag(.x, 4) + lag(.x, 5))/5,
+    .names = "{.col}_last5"),
+    days_since_appearance = as.numeric(game_date - lag(game_date))) %>% ungroup()
+rq6_model_data <- rq6_data %>%
+  select(game_date, athlete_id, double_double, ends_with("_last5"),
+         days_since_appearance, athlete_position_name, home_away) %>%
+  mutate(athlete_position_name = factor(athlete_position_name),
+         home_away = factor(home_away)) %>% drop_na()
+rq6_dates <- sort(unique(rq6_model_data$game_date))
+rq6_cut1 <- rq6_dates[floor(.60 * length(rq6_dates))]
+rq6_cut2 <- rq6_dates[floor(.80 * length(rq6_dates))]
+rq6_train <- filter(rq6_model_data, game_date <= rq6_cut1)
+rq6_valid <- filter(rq6_model_data, game_date > rq6_cut1, game_date <= rq6_cut2)
+rq6_test <- filter(rq6_model_data, game_date > rq6_cut2)
+rq6_full <- glm(double_double ~ points_last5 + rebounds_last5 + assists_last5 +
+  minutes_last5 + steals_last5 + blocks_last5 + turnovers_last5 +
+  double_double_last5 + days_since_appearance + athlete_position_name + home_away,
+  data = rq6_train, family = binomial())
+rq6_step <- step(rq6_full, direction = "backward", trace = 0)
+rq6_final <- glm(double_double ~ points_last5 + rebounds_last5 + assists_last5 +
+  turnovers_last5 + athlete_position_name, data = rq6_train, family = binomial())
+rq6_models <- list(Full = rq6_full, Stepwise = rq6_step, Reduced = rq6_final)
+rq6_roc <- function(actual, prob) pROC::roc(actual, prob, levels = c(0,1), direction = "<", quiet = TRUE)
+rq6_comparison <- data.frame(Model = names(rq6_models),
+  AIC = sapply(rq6_models, AIC),
+  McFadden_R2 = sapply(rq6_models, function(m) 1-m$deviance/m$null.deviance),
+  Validation_AUC = sapply(rq6_models, function(m) as.numeric(pROC::auc(
+    rq6_roc(rq6_valid$double_double, predict(m, rq6_valid, type = "response"))))),
+  row.names = NULL)
+rq6_vif <- function(m) {
+  v <- car::vif(m)
+  if (is.matrix(v)) setNames(ifelse(v[,2] == 1, v[,1], v[,3]^2), rownames(v)) else v
+}
+rq6_vifs <- bind_rows(lapply(names(rq6_models), function(n) {
+  v <- rq6_vif(rq6_models[[n]])
+  data.frame(Model = n, Predictor = names(v), VIF = as.numeric(v))
+}))
+rq6_valid_prob <- predict(rq6_final, rq6_valid, type = "response")
+rq6_thresholds <- map_dfr(seq(.01,.99,.01), function(t) {
+  pred <- as.integer(rq6_valid_prob >= t)
+  sens <- mean(pred[rq6_valid$double_double == 1] == 1)
+  spec <- mean(pred[rq6_valid$double_double == 0] == 0)
+  data.frame(Threshold=t, Sensitivity=sens, Specificity=spec, Balanced_Accuracy=(sens+spec)/2)
+})
+rq6_best <- slice_max(rq6_thresholds, Balanced_Accuracy, n=1, with_ties=FALSE)
+rq6_prob <- predict(rq6_final, rq6_test, type="response")
+rq6_pred <- as.integer(rq6_prob >= rq6_best$Threshold)
+rq6_cm <- table(Actual=factor(rq6_test$double_double, levels=0:1),
+                Predicted=factor(rq6_pred, levels=0:1))
+rq6_tn <- rq6_cm[1,1]; rq6_fp <- rq6_cm[1,2]
+rq6_fn <- rq6_cm[2,1]; rq6_tp <- rq6_cm[2,2]
+rq6_acc <- sum(diag(rq6_cm))/sum(rq6_cm)
+rq6_sens <- rq6_tp/(rq6_tp+rq6_fn)
+rq6_spec <- rq6_tn/(rq6_tn+rq6_fp)
+rq6_ba <- (rq6_sens+rq6_spec)/2
+rq6_precision <- rq6_tp/(rq6_tp+rq6_fp)
+rq6_test_roc <- rq6_roc(rq6_test$double_double, rq6_prob)
+rq6_auc <- as.numeric(pROC::auc(rq6_test_roc))
+rq6_majority <- as.integer(names(which.max(table(rq6_train$double_double))))
+rq6_base_acc <- mean(rq6_test$double_double == rq6_majority)
+rq6_metrics <- data.frame(Metric=c("Accuracy","Error rate","Sensitivity","Specificity","Balanced accuracy","Precision","AUC"),
+  Logistic=c(rq6_acc,1-rq6_acc,rq6_sens,rq6_spec,rq6_ba,rq6_precision,rq6_auc),
+  Baseline=c(rq6_base_acc,1-rq6_base_acc,rq6_majority,1-rq6_majority,.5,if(rq6_majority==0) NA_real_ else mean(rq6_test$double_double),.5))
+rq6_pct <- function(x) sprintf("%.1f%%",100*x)
+rq6_class_colors <- c("No double-double"=comparison_color,"Double-double"=secondary_color)
+```
+
+## Row {height="200px"}
+
+::: {.card}
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 36px; text-align: center; padding: 20px; border-radius: 5px;"}
+**Can recent player performance and playing position predict whether a WNBA player will record a double-double in their next game?**
+:::
+:::
+
+## Row {height="150px"}
+
+::: {.card}
+::: {style="font-size: 20px; text-align: center;"}
+A **double-double** occurs when a player records at least 10 in two or more of five categories: points, rebounds, assists, steals and blocks. These performances are uncommon. We use recent box-score statistics to identify potential double-double candidates before their next appearance.
+:::
+:::
+
+## Row {height="205px"}
+
+::: {.card .metric title="Test AUC" expandable="false"}
+**`r sprintf("%.3f",rq6_auc)`**
+:::
+
+::: {.card .metric title="Balanced Accuracy" expandable="false"}
+**`r rq6_pct(rq6_ba)`**
+:::
+
+::: {.card .metric title="Sensitivity" expandable="false"}
+**`r rq6_pct(rq6_sens)`**
+:::
+
+::: {.card .metric title="Threshold" expandable="false"}
+**`r sprintf("%.2f",rq6_best$Threshold)`**
+:::
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+01 — DATA PREPARATION
+:::
+
+## Row {height="340px"}
+
+::: {.card title="Preparing the Data"}
+- Removed did-not-play records and the special-event game.
+- Created a binary double-double response.
+- Calculated averages from each player's **previous five appearances**, excluding the current game.
+- Removed incomplete predictor histories.
+
+The analysis retains **`r nrow(rq6_model_data)` player appearances** out of `r nrow(rq6_data)` eligible appearances. Players may appear multiple times.
+:::
+
+```{r}
+#| label: rq6-balance
+#| title: Double-Double Frequency (Training Data)
+#| fig-width: 6
+#| fig-height: 3.4
+rq6_train %>% mutate(Outcome=factor(double_double,0:1,names(rq6_class_colors))) %>%
+  count(Outcome) %>% mutate(Proportion=n/sum(n)) %>%
+  ggplot(aes(Outcome,Proportion,fill=Outcome)) + geom_col(width=.6) +
+  geom_text(aes(label=rq6_pct(Proportion)),vjust=-.4,size=5,color=primary_color) +
+  scale_fill_manual(values=rq6_class_colors) +
+  scale_y_continuous(labels=scales::label_percent(),limits=c(0,1.08)) +
+  labs(x=NULL,y="Share of appearances") + theme(legend.position="none")
+```
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+02 — EXPLORATORY DATA ANALYSIS
+:::
+
+## Row {height="480px"}
+
+```{r}
+#| label: rq6-eda-box
+#| title: Recent Performance by Game Outcome (Training Data)
+#| fig-width: 8
+#| fig-height: 5
+rq6_train %>% mutate(Outcome=factor(double_double,0:1,names(rq6_class_colors))) %>%
+  pivot_longer(c(points_last5,rebounds_last5,assists_last5,turnovers_last5),names_to="Statistic",values_to="Value") %>%
+  mutate(Statistic=factor(Statistic,levels=c("points_last5","rebounds_last5","assists_last5","turnovers_last5"),labels=c("Points","Rebounds","Assists","Turnovers"))) %>%
+  ggplot(aes(Outcome,Value,fill=Outcome)) + geom_boxplot(alpha=.8) +
+  facet_wrap(~Statistic,scales="free_y") + scale_fill_manual(values=rq6_class_colors) +
+  labs(x=NULL,y="Previous five-game average") + theme(legend.position="none",axis.text.x=element_text(size=10))
+```
+
+```{r}
+#| label: rq6-position
+#| title: Double-Double Rate by Position (Training Data)
+#| fig-width: 5
+#| fig-height: 4
+rq6_train %>% group_by(athlete_position_name) %>% summarise(Rate=mean(double_double),.groups="drop") %>%
+  ggplot(aes(athlete_position_name,Rate,fill=athlete_position_name)) + geom_col(width=.65) +
+  geom_text(aes(label=rq6_pct(Rate)),vjust=-.5,color=primary_color,size=5) +
+  scale_fill_manual(values=position_colors) + scale_y_continuous(labels=scales::label_percent(),expand=expansion(mult=c(0,.18))) +
+  labs(x="Position",y="Double-double rate") + theme(legend.position="none")
+```
+
+## Row {height="160px"}
+::: {.card title="What We Notice"}
+Recent scoring and rebounding help distinguish double-double appearances. Position also matters because centers, forwards and guards have different responsibilities. Because double-doubles are rare, overall accuracy alone is not sufficient to evaluate our model.
+:::
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+03 — FEATURE SELECTION
+:::
+
+## Row {height="380px"}
+
+```{r}
+#| label: rq6-vif-plot
+#| title: Multicollinearity Before and After Reduction
+#| fig-width: 7
+#| fig-height: 4
+rq6_vifs %>% filter(Model %in% c("Full","Reduced")) %>%
+  mutate(Predictor=str_replace_all(str_remove(Predictor,"_last5$"),"_"," ")) %>%
+  ggplot(aes(reorder(Predictor,VIF),VIF,fill=Model)) + geom_col(position="dodge",width=.7) +
+  coord_flip() + scale_fill_manual(values=c(Full=comparison_color,Reduced=secondary_color)) +
+  labs(x=NULL,y="VIF (adjusted for multi-df terms)",fill=NULL)
+```
+
+::: {.card title="Choosing Predictors"}
+We began with 11 predictor terms and used backward AIC selection to identify a smaller candidate model. We then selected a simpler model containing **points, rebounds, assists, turnovers and position**.
+
+The reduced model trades a small amount of fit for lower multicollinearity and easier interpretation. The table below reports validation AUC alongside training AIC to make this trade-off clear.
+:::
+
+## Row {height="230px"}
+::: {.card title="Candidate Model Comparison"}
+```{r}
+#| label: rq6-model-comparison
+knitr::kable(rq6_comparison,digits=4,col.names=c("Model","AIC","McFadden R²","Validation AUC"))
+```
+:::
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+04 — MODEL DEVELOPMENT
+:::
+
+## Row {height="300px"}
+::: {.card title="Logistic Regression" width="55%"}
+Logistic regression estimates the probability of a binary outcome. We fit the model on earlier appearances, choose the threshold on later validation appearances and evaluate it on the final held-out period.
+
+$$\log\left(\frac{p}{1-p}\right)=\beta_0+\beta_1 PTS_5+\beta_2 REB_5+\beta_3 AST_5+\beta_4 TOV_5+\text{position effects}$$
+
+Here, each statistic is an average from the previous five appearances. Earlier observed games can update predictors for subsequent games.
+:::
+
+::: {.card title="Chronological Data Split"}
+```{r}
+#| label: rq6-split-table
+knitr::kable(data.frame(Dataset=c("Training","Validation","Testing"),
+  Appearances=c(nrow(rq6_train),nrow(rq6_valid),nrow(rq6_test)),
+  `Double-doubles`=c(sum(rq6_train$double_double),sum(rq6_valid$double_double),sum(rq6_test$double_double)),check.names=FALSE))
+```
+We split approximately 60/20/20 by unique game dates, rather than randomly mixing earlier and later games.
+:::
+
+## Row {height="330px"}
+::: {.card title="Final Model Coefficients"}
+```{r}
+#| label: rq6-coefficients
+rq6_coef <- summary(rq6_final)$coefficients
+knitr::kable(data.frame(Predictor=rownames(rq6_coef),Estimate=rq6_coef[,1],`Odds ratio`=exp(rq6_coef[,1]),`P-value`=format.pval(rq6_coef[,4],digits=3,eps=.0001),check.names=FALSE),digits=3,row.names=FALSE)
+```
+:::
+::: {.card title="Interpreting the Model"}
+Holding the other predictors constant, one additional rebound in a player's previous-five-game average is associated with **`r sprintf("%.1f%%",100*(exp(coef(rq6_final)["rebounds_last5"])-1))` higher odds** of a double-double.
+
+Players who handle the ball more frequently may have more opportunities to record points, assists, and turnovers. This may explain why higher turnovers are associated with a greater likelihood of recording a double-double, rather than suggesting that turnovers improve performance.
+:::
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+05 — THRESHOLD SELECTION
+:::
+
+## Row {height="360px"}
+```{r}
+#| label: rq6-threshold-plot
+#| title: Choosing the Classification Threshold
+#| fig-width: 8
+#| fig-height: 3.7
+ggplot(rq6_thresholds,aes(Threshold,Balanced_Accuracy)) +
+  geom_line(color=secondary_color,linewidth=1) +
+  geom_vline(xintercept=rq6_best$Threshold,color=accent_color,linetype="dashed") +
+  geom_point(data=rq6_best,color=accent_color,size=4) +
+  scale_y_continuous(labels=scales::label_percent()) +
+  labs(x="Probability threshold",y="Validation balanced accuracy")
+```
+::: {.card title="Why Not Use 0.50?" width="37%"}
+We tested thresholds from 0.01 to 0.99 on the validation set and selected the one maximizing balanced accuracy.
+
+**Selected threshold: `r sprintf("%.2f",rq6_best$Threshold)`**
+
+**Validation balanced accuracy: `r rq6_pct(rq6_best$Balanced_Accuracy)`**
+
+A lower threshold identifies more rare double-doubles but also produces more false positives. The test set was not used to select the threshold.
+:::
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+06 — MODEL EVALUATION & RESULTS
+:::
+
+## Row {height="420px"}
+```{r}
+#| label: rq6-confusion-plot
+#| title: Test-Set Confusion Matrix
+#| fig-width: 5
+#| fig-height: 4
+as.data.frame(rq6_cm) %>% ggplot(aes(Actual,Predicted,fill=Freq)) +
+  geom_tile(color=widget_color,linewidth=1) +
+  geom_text(aes(label=Freq,color=Freq>max(Freq)/2),size=7,fontface="bold") +
+  scale_color_manual(values=c("TRUE"="white","FALSE"=primary_color),guide="none") +
+  scale_fill_gradient(low="#F0EBDD",high=primary_color) +
+  scale_x_discrete(labels=c("No DD","DD"),expand=expansion(add=0)) +
+  scale_y_discrete(limits=rev,labels=c("0"="No DD","1"="DD"),expand=expansion(add=0)) +
+  labs(x="Actual outcome",y="Predicted outcome",fill="Count") + theme(panel.grid=element_blank(),legend.position="right")
+```
+
+```{r}
+#| label: rq6-roc-plot
+#| title: ROC Curve
+#| fig-width: 5
+#| fig-height: 4
+pROC::ggroc(rq6_test_roc,legacy.axes=TRUE,color=secondary_color,linewidth=1.2) +
+  geom_abline(slope=1,intercept=0,linetype="dashed",color=comparison_color) +
+  labs(subtitle=paste("Test AUC =",round(rq6_auc,4)),x="False positive rate",y="True positive rate") + coord_equal()
+```
+
+::: {.card title="Results" width="30%"}
+- **Sensitivity:** `r rq6_pct(rq6_sens)` of actual double-doubles detected.
+- **Specificity:** `r rq6_pct(rq6_spec)` of non-double-doubles correctly ruled out.
+- **Precision:** `r rq6_pct(rq6_precision)` of positive predictions were correct.
+- **AUC:** Measures how well the model ranks positive appearances above negative ones across thresholds.
+:::
+
+## Row {height="380px"}
+```{r}
+#| label: rq6-baseline-plot
+#| title: Logistic Regression vs. Majority-Class Baseline
+#| fig-width: 7
+#| fig-height: 4
+rq6_metrics %>% filter(Metric %in% c("Accuracy","Balanced accuracy","Sensitivity","Specificity")) %>%
+  pivot_longer(c(Logistic,Baseline),names_to="Model",values_to="Value") %>%
+  ggplot(aes(Metric,Value,fill=Model)) + geom_col(position=position_dodge(.8),width=.7) +
+  scale_fill_manual(values=c(Logistic=primary_color,Baseline=comparison_color)) +
+  scale_y_continuous(labels=scales::label_percent(),limits=c(0,1.05)) +
+  labs(x=NULL,y="Test performance",fill=NULL) + theme(axis.text.x=element_text(size=11))
+```
+::: {.card title="Test Performance Comparison"}
+```{r}
+#| label: rq6-performance-table
+knitr::kable(rq6_metrics,digits=4)
+```
+The majority-class baseline predicts no double-double for every appearance. Balanced accuracy gives equal weight to sensitivity and specificity, making it more informative here than accuracy alone.
+
+:::
+
+## Row {height="100px"}
+::: {.card .section-header expandable="false"}
+07 — DISCUSSION & LIMITATIONS
+:::
+
+## Row {height="300px"}
+::: {.card title="What Did We Find?" width="57%"}
+The model identified **`r rq6_tp` of `r rq6_tp+rq6_fn` actual double-doubles** and achieved balanced accuracy of **`r rq6_pct(rq6_ba)`**, compared with 50% for the baseline. Its AUC of **`r sprintf("%.4f",rq6_auc)`** indicates strong discrimination.
+
+Coaches and sports analysts could use these predictions to shortlist players with double-double potential. However, the model's low precision means positive predictions should be treated as candidates, not guarantees.
+:::
+::: {.card title="Limitations"}
+- Only one season of data was used.
+- Repeated appearances from the same players may introduce dependence, limiting conventional coefficient inference.
+- Players without five complete previous appearances are excluded.
+- The low threshold produces false positives.
+- Box scores do not capture all matchup, injury or coaching factors.
+:::
+
