@@ -1234,64 +1234,82 @@ rq3_results <- data.frame(
 )
 ```
 
-## Row {height="200px"}
+## Row {height="220px"}
 
-:::: card
-::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 40px; text-align: center; padding: 20px; border-radius: 5px;"}
+:::: {.card}
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 34px; text-align: center; padding: 20px; border-radius: 5px;"}
+
 **How accurately can a WNBA player's average points per game be predicted using their playing time and non-scoring performance statistics?**
+
+:::
+
+::: {style="font-size: 18px; text-align: center; padding-top: 12px;"}
+
+We want to estimate scoring without using shooting statistics and determine whether other performance statistics provide useful information beyond playing time alone.
+
 :::
 ::::
 
-## Row
-
-:::: card
-::: {style="font-size: 20px; text-align: center;"}
-Players contribute to basketball games in many ways beyond scoring. We want to determine whether we can **estimate a player's average scoring performance without knowing their shooting statistics**, and whether other performance statistics provide useful information beyond playing time alone.
-:::
-::::
-
-## Row {height="205px"}
+## Row {height="185px"}
 
 ::: {.card .metric title="Players" expandable="false"}
+
 **`r nrow(rq3_final)`**
+
 :::
 
 ::: {.card .metric title="Test RMSE (PPG)" expandable="false"}
+
 **`r sprintf("%.2f", rq3_final.tab[1, "RMSE"])`**
+
 :::
 
 ::: {.card .metric title="Test R²" expandable="false"}
+
 **`r sprintf("%.1f%%", 100 * rq3_final.tab[1, "R2"])`**
+
 :::
 
 ::: {.card .metric title="Selected k" expandable="false"}
+
 **`r rq3_k.best`**
+
 :::
 
-## Row {height="100px"}
+## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
+
 01 — DATA PREPARATION
+
 :::
 
-## Row {height="350px"}
+## Row {height="380px"}
 
-::: {.card title="Preparing the Data" width="35%"}
+:::: {.card title="Preparing the Data" width="45%"}
+
 We use the 2026 regular-season and postseason player box scores.
 
-- Removed DNPs and observations with missing or zero recorded minutes.
-- Aggregated statistics by player.
-- Calculated per-game averages for each statistic.
+- Removed DNPs and observations with missing or zero minutes.
+- Aggregated statistics by player using per-game averages.
 - Kept players with at least **five eligible games**.
 
-This gives us **`r nrow(rq3_final)` players**, with one observation per player and no missing values.
+Averages based on very few games may not accurately represent a player's performance. The five-game requirement removes players with limited observations while retaining most of the dataset.
+
+::: {style="background-color: #DFE6DA; text-align: center; padding: 12px; border-radius: 5px;"}
+
+**`r nrow(rq3_final)` of `r nrow(rq3_players)` players retained (`r sprintf("%.1f%%", 100 * nrow(rq3_final) / nrow(rq3_players))`)**
+
+One observation per player with no missing values.
+
 :::
+::::
 
 ```{r}
 #| label: rq3-player-retention
 #| title: Player Retention by Minimum Games
 #| fig-width: 7
-#| fig-height: 4
+#| fig-height: 3.5
 
 rq3_thresholds <- c(1, 3, 5, 10, 15, 20, 25, 30)
 
@@ -1310,37 +1328,30 @@ ggplot(rq3_retention, aes(x = Games, y = Retention)) +
   geom_text(aes(label = sprintf("%.1f%%", 100 * Retention)),
             vjust = -0.9, size = 4, color = primary_color) +
   scale_x_continuous(breaks = rq3_thresholds) +
-  scale_y_continuous(labels = scales::label_percent(),
-                     limits = c(0.5, 1.08)) +
+  scale_y_continuous(
+    labels = scales::label_percent(),
+    breaks = seq(0.5, 1, 0.1),
+    limits = c(0.5, 1.08)
+  ) +
   labs(x = "Minimum Games Played",
        y = "Players Retained")
 ```
 
-::::: {.card title="Why Five Games?" width="25%"}
-::: {style="font-size: 55px; color: #293E34; text-align: center;"}
-**`r sprintf("%.1f%%", 100 * nrow(rq3_final) / nrow(rq3_players))`**
-:::
-
-::: {style="text-align: center;"}
-Players Retained
-:::
-
-Averages calculated from very few games may not accurately represent a player's performance. Five games is a reasonable compromise between retaining enough players and obtaining more representative averages.
-:::::
-
-## Row {height="100px"}
+## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
+
 02 — EXPLORATORY DATA ANALYSIS & FEATURE SELECTION
+
 :::
 
-## Row {height="380px"}
+## Row {height="355px"}
 
 ```{r}
 #| label: rq3-points-distribution
 #| title: Distribution of Average Scoring
-#| fig-width: 5.5
-#| fig-height: 4
+#| fig-width: 5
+#| fig-height: 3.5
 
 ggplot(rq3_train, aes(x = points)) +
   geom_histogram(binwidth = 2,
@@ -1359,7 +1370,7 @@ ggplot(rq3_train, aes(x = points)) +
 #| label: rq3-predictor-relationships
 #| title: Scoring vs. Minutes and Turnovers
 #| fig-width: 8
-#| fig-height: 4
+#| fig-height: 3.5
 
 rq3_long <- rq3_train[, c("points", "minutes", "turnovers")] %>%
   pivot_longer(cols = -points,
@@ -1379,22 +1390,12 @@ ggplot(rq3_long, aes(x = Value, y = points)) +
        y = "Average Points per Game")
 ```
 
-::: {.card title="What We Notice" width="28%"}
-The distribution of scoring averages is right-skewed, with relatively few high-scoring players.
-
-Players who spend more time on the court generally score more points.
-
-Turnovers also show a positive relationship with scoring, possibly because players who handle the ball more frequently have more opportunities to both score and commit turnovers.
-
-All modeling EDA uses training players only.
-:::
-
-## Row {height="420px"}
+## Row {height="560px"}
 
 ```{r}
 #| label: rq3-correlation-matrix
-#| title: Identifying Redundant Predictors
-#| fig-width: 6
+#| title: Correlations Between Performance Statistics
+#| fig-width: 6.5
 #| fig-height: 5
 
 rq3_cor.matrix <- as.data.frame(as.table(rq3_cor))
@@ -1406,13 +1407,13 @@ ggplot(rq3_cor.matrix,
                 color = Freq > 0.65),
             size = 4) +
   scale_color_manual(values = c("TRUE" = widget_color,
-                               "FALSE" = primary_color),
+                                "FALSE" = primary_color),
                      guide = "none") +
   scale_fill_gradient2(low = accent_color,
-                       mid = widget_color,
-                       high = primary_color,
-                       midpoint = 0,
-                       limits = c(-1, 1)) +
+                        mid = widget_color,
+                        high = primary_color,
+                        midpoint = 0,
+                        limits = c(-1, 1)) +
   scale_y_discrete(limits = rev) +
   coord_equal() +
   labs(x = NULL, y = NULL, fill = "Correlation") +
@@ -1421,125 +1422,97 @@ ggplot(rq3_cor.matrix,
         legend.position = "right")
 ```
 
-```{r}
-#| label: rq3-correlations
-#| title: Correlations with Average Points per Game
-#| fig-width: 6.5
-#| fig-height: 4.5
+:::: {.card title="EDA Findings & Selecting Predictors" width="55%"}
 
-rq3_cor.df <- data.frame(
-  Predictor = tools::toTitleCase(rq3_predictors.3),
-  Correlation = rq3_cor[rq3_predictors.3, "points"]
-)
+Looks like the scoring averages are right-skewed which basically means that players who spend more time on the court generally score more points. That makes sense!
 
-rq3_cor.df$Selected <- ifelse(
-  rq3_cor.df$Predictor %in% c("Minutes", "Turnovers"),
-  "Selected", "Not Selected")
+**Minutes** (`r sprintf("%.2f", rq3_cor["minutes", "points"])`) and **turnovers** (`r sprintf("%.2f", rq3_cor["turnovers", "points"])`) have the strongest correlations with scoring. 
 
-ggplot(rq3_cor.df,
-       aes(x = reorder(Predictor, Correlation),
-           y = Correlation, fill = Selected)) +
-  geom_col(width = 0.65) +
-  geom_text(aes(label = sprintf("%.2f", Correlation)),
-            hjust = -0.15, size = 4.5, color = primary_color) +
-  coord_flip() +
-  scale_fill_manual(values = c("Selected" = primary_color,
-                               "Not Selected" = comparison_color)) +
-  scale_y_continuous(limits = c(0, 1.05),
-                     breaks = seq(0, 1, 0.25)) +
-  labs(x = NULL, y = "Pearson Correlation", fill = NULL) +
-  theme(panel.grid.major.y = element_blank())
-```
+The correlation matrix also shows that most of the predictors are also strongly correlated with each other, such as assists and turnovers (`r sprintf("%.2f", rq3_cor["assists", "turnovers"])`). Using two highly correlated predictors can give similar information too much weight. 
 
-::: {.card title="Selecting Predictors" width="37%"}
-**Minutes and Turnovers** are most strongly correlated to scoring amongst all these parameters.
+::: {style="background-color: #DFE6DA; padding: 12px; border-radius: 5px;"}
 
--- -- -- -- --
+**Three Possible Models We'll Test**
 
-A lot of the predictors are also strongly correlated with each other! Assists and Turnovers have a correlation of 0.88. Minutes and steals have a correlation of 0.80. 
+| Model   | Predictors |
+|---------|------------|
+| Model 1 | Minutes |
+| Model 2 | Minutes and turnovers |
+| Model 3 | Minutes, assists, rebounds, steals, blocks, turnovers and fouls |
+: {tbl-colwidths="[25,75]"}
 
-Using two highly correlated predictors and assuming independence could give similar information too much weight when calculating distances and make our results overly optimistic!
-
-We therefore compare three predictor sets rather than automatically including every available variable.
 :::
 
-## Row {height="170px"}
+We can compare these three models to see which combinations and whether additional predictors actually improve the model's performance. Note: We used training data for all the feature selection for EDA. 
 
-:::: {.card title="Model 1"}
-::: {style="font-size: 25px; color: #293E34; text-align: center;"}
-**Minutes Only**
-:::
-
-Is playing time alone a good predictor to estimate how much the player will score? 
 ::::
 
-:::: {.card title="Model 2"}
-::: {style="font-size: 25px; color: #293E34; text-align: center;"}
-**Minutes + Turnovers**
-:::
-Does adding Turnovers (the second strongest predictor) to minutes improve the model's performance? 
-::::
-
-:::: {.card title="Model 3"}
-::: {style="font-size: 25px; color: #293E34; text-align: center;"}
-**All Seven Predictors**
-:::
-Does a full player profile of all the non-scoring parameters improve how well the model makes predictions. 
-::::
-
-## Row {height="100px"}
+## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
+
 03 — MODEL DEVELOPMENT & TUNING
+
 :::
 
-## Row {height="300px"}
+## Row {height="320px"}
 
 ::: {.card title="k-Nearest Neighbors Regression" width="40%"}
-For each testing player, k-NN identifies the **k most similar training players** based on their predictor values and averages their scoring averages.
+
+For each testing player, k-NN finds the **k most similar training players** using their predictor values and averages their scoring averages.
 
 $$
 \widehat{y} = \frac{1}{k}\sum_{i \in N_k(x)} y_i
 $$
 
-We standardize our predictors using the training means and standard deviations so that variables with larger numerical scales do not dominate distance calculations.
+We standardize predictors using the training means and standard deviations so that differences in numerical scales do not dominate the distance calculation.
+
 :::
 
-::::::: {.card title="Training and Testing Data"}
-::: {style="background-color: #293E34; color: #FFFDF7; font-size: 42px; text-align: center; padding: 10px; border-radius: 5px;"}
+:::: {.card title="Training and Testing Data" width="25%"}
+
+::: {style="background-color: #293E34; color: #FFFDF7; font-size: 38px; text-align: center; padding: 8px; border-radius: 5px;"}
+
 **`r nrow(rq3_train)`**
+
 :::
 
-::: {style="font-size: 20px; text-align: center;"}
+::: {style="font-size: 17px; text-align: center;"}
+
 Training Players — 70%
+
 :::
 
-::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 42px; text-align: center; padding: 10px; border-radius: 5px;"}
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 38px; text-align: center; padding: 8px; border-radius: 5px;"}
+
 **`r nrow(rq3_test)`**
+
 :::
 
-::: {style="font-size: 20px; text-align: center;"}
+::: {style="font-size: 17px; text-align: center;"}
+
 Testing Players — 30%
+
 :::
-:::::::
+::::
 
-::: {.card title="Cross-Validation" width="30%"}
-We tested **k = 1 to 100** using five-fold cross-validation.
+::: {.card title="Cross-Validation"}
 
-All three predictor sets use the same folds. Standardization is performed separately within each fold using only the fitting observations.
+We tested **k = 1 to 100** using five-fold cross-validation on the training data.
 
-We select the model with the lowest mean validation RMSE.
+All three models use the same folds. Within each fold, predictors are standardized using only the fitting observations.
 
-The test data is not used to select predictors or k.
+We select the predictor set and k with the lowest mean validation RMSE. The test set is not used for tuning.
+
 :::
 
-## Row {height="430px"}
+## Row {height="420px"}
 
 ```{r}
 #| label: rq3-model-selection
 #| title: Comparing Predictor Sets
-#| fig-width: 13
-#| fig-height: 4
+#| fig-width: 8
+#| fig-height: 3.7
 
 ggplot() +
   geom_line(data = rq3_cv.1,
@@ -1561,10 +1534,12 @@ ggplot() +
   scale_x_continuous(breaks = c(1, 20, 40, 60, 80, 100)) +
   labs(x = "Number of Neighbors (k)",
        y = "Mean Validation RMSE",
-       color = NULL)
+       color = NULL) +
+  theme(legend.text = element_text(size = 12))
 ```
 
-:::::: {.card title="Selecting Our Final Model" width="40%"}
+:::: {.card title="Cross-Validation Results" width="42%"}
+
 ```{r}
 #| label: rq3-cv-table
 
@@ -1573,28 +1548,26 @@ knitr::kable(rq3_cv.tab,
              col.names = c("k", "RMSE", "MAE", "R²"))
 ```
 
-The minutes & turnovers model achieved the lowest cross-validation RMSE.
+The minutes-and-turnovers model achieved the lowest mean cross-validation RMSE. Including all seven predictors did not improve performance.
 
-::::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center;"}
-::: {style="font-size: 22px; color: #293E34;"}
-**Minutes + Turnovers**
+::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center; font-size: 22px;"}
+
+**Selected Model**
+
+Minutes + Turnovers
+
+**k = `r rq3_k.best` | CV RMSE = `r sprintf("%.3f", min(rq3_cv.2$RMSE))`**
+
 :::
+::::
 
-::: {style="font-size: 45px; color: #293E34;"}
-**k = `r rq3_k.best`**
-:::
-
-**CV RMSE: `r sprintf("%.3f", min(rq3_cv.2$RMSE))`**
-:::::
-::::::
-
-## Row {height="355px"}
+## Row {height="340px"}
 
 ```{r}
 #| label: rq3-training-validation
 #| title: Training vs. Validation Error
-#| fig-width: 6
-#| fig-height: 3.8
+#| fig-width: 5.5
+#| fig-height: 3.5
 
 ggplot(rq3_cv.2, aes(x = k)) +
   geom_line(aes(y = Train.RMSE, color = "Training"),
@@ -1605,16 +1578,17 @@ ggplot(rq3_cv.2, aes(x = k)) +
              linetype = "dashed",
              color = comparison_color) +
   scale_color_manual(values = c("Training" = secondary_color,
-                                "Cross-Validation" = accent_color)) +
+                                 "Cross-Validation" = accent_color)) +
   labs(x = "Number of Neighbors (k)",
-       y = "RMSE", color = NULL)
+       y = "RMSE", color = NULL) +
+  theme(legend.text = element_text(size = 12))
 ```
 
 ```{r}
 #| label: rq3-mspe
 #| title: Mean Squared Prediction Error
-#| fig-width: 6
-#| fig-height: 3.8
+#| fig-width: 5.5
+#| fig-height: 3.5
 
 ggplot(rq3_cv.2, aes(x = k, y = MSPE)) +
   geom_line(color = secondary_color, linewidth = 1) +
@@ -1628,28 +1602,33 @@ ggplot(rq3_cv.2, aes(x = k, y = MSPE)) +
 ```
 
 ::: {.card title="Bias-Variance Tradeoff" width="28%"}
-**Small k:** Predictions are sensitive to individual observations.
+
+**Small k:** Predictions are sensitive to individual observations, which can lead to overfitting.
 
 **Large k:** Predictions average increasingly dissimilar players, resulting in oversmoothing.
 
-The selected k balances these effects by minimizing mean validation RMSE.
+We select k by minimizing mean validation RMSE rather than training error.
 
-Both validation RMSE and mean squared prediction error are shown without using the test set for tuning.
+MSPE is also calculated using the validation folds, without using the test set.
+
 :::
 
-## Row {height="100px"}
+## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
+
 04 — MODEL EVALUATION & RESULTS
+
 :::
 
-## Row {height="420px"}
+## Row {height="445px"}
 
 ```{r}
 #| label: rq3-predicted-actual
 #| title: Predicted vs. Actual Points per Game
-#| fig-width: 10
-#| fig-height: 5
+#| fig-width: 5.5
+#| fig-height: 4.5
+#| dev.args: {bg: "transparent"}
 
 ggplot(rq3_results, aes(x = predicted, y = actual)) +
   geom_abline(slope = 1, intercept = 0,
@@ -1662,9 +1641,10 @@ ggplot(rq3_results, aes(x = predicted, y = actual)) +
        x = "Predicted Points per Game",
        y = "Actual Points per Game") +
   theme(
-    axis.title = element_text(size = 13),
+    axis.title = element_text(size = 14),
     axis.text = element_text(size = 12),
-    plot.subtitle = element_text(size = 12),
+    plot.subtitle = element_text(size = 13),
+    plot.background = element_rect(fill = "transparent", color = NA),
     plot.margin = margin(5, 5, 5, 5)
   )
 ```
@@ -1672,8 +1652,9 @@ ggplot(rq3_results, aes(x = predicted, y = actual)) +
 ```{r}
 #| label: rq3-baseline-comparison
 #| title: Test Performance Comparison
-#| fig-width: 6
+#| fig-width: 7
 #| fig-height: 4.5
+#| dev.args: {bg: "transparent"}
 
 rq3_comparison <- data.frame(
   Model = rownames(rq3_final.tab),
@@ -1703,10 +1684,18 @@ ggplot(rq3_compare.long,
   scale_fill_manual(values = rq3_model_colors) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
   labs(subtitle = "Lower prediction error is better",
-       x = NULL, y = "Prediction Error (PPG)", fill = NULL)
+       x = NULL, y = "Prediction Error (PPG)", fill = NULL) +
+  theme(
+    legend.text = element_text(size = 12),
+    legend.key.size = grid::unit(0.4, "cm"),
+    plot.background = element_rect(fill = "transparent", color = NA)
+  )
 ```
 
-::: {.card title="Regression Metrics" width="40%"}
+## Row {height="370px"}
+
+::: {.card title="Regression Metrics" width="48%"}
+
 ```{r}
 #| label: rq3-final-table
 
@@ -1715,53 +1704,51 @@ knitr::kable(rq3_final.tab,
              col.names = c("RMSE", "MAE", "R²"))
 ```
 
-**RMSE:** Measures prediction error while penalizing larger errors more heavily.
+**RMSE:** Measures prediction error while giving greater weight to larger errors.
 
 **MAE:** Average absolute difference between actual and predicted values.
 
 **R²:** Reduction in squared error relative to predicting the test-set mean.
 
-Our predictions are off by an average of **`r sprintf("%.2f", rq3_final.tab[1, "MAE"])` points per game**.
 :::
 
-## Row {height="330px"}
+:::: {.card title="Interpreting Model Performance"}
 
-::::: {.card title="Improvement Over the Mean Baseline" width="32%"}
-::: {style="font-size: 60px; color: #293E34; text-align: center;"}
+::: {style="background-color: #DFE6DA; padding: 12px; border-radius: 5px; text-align: center;"}
+
+::: {style="font-size: 40px; color: #293E34;"}
+
 **`r sprintf("%.1f%%", 100 * (1 - rq3_final.tab[1, "RMSE"] / rq3_final.tab[3, "RMSE"]))`**
+
 :::
 
-::: {style="font-size: 18px; text-align: center;"}
-Reduction in Test RMSE
+Reduction in RMSE Compared with the Mean Baseline
+
 :::
 
-Our baseline predicts the training mean of **`r sprintf("%.2f", mean(rq3_train.y))` PPG** for every player.
-:::::
+Our baseline predicts the training mean of **`r sprintf("%.2f", mean(rq3_train.y))` PPG** for every testing player. Both k-NN models substantially outperform this baseline.
 
-::: {.card title="Does Adding Turnovers Improve Predictions?"}
-Although minutes and turnovers achieved the lowest cross-validation RMSE, the minutes-only model performed better on the held-out test set.
+Although adding turnovers improved cross-validation performance, the minutes-only model performed better on the held-out test set.
 
-| Predictor Set | CV RMSE | Test RMSE |
-|:-----------------------|-----------------------:|-----------------------:|
-| Minutes Only | `r sprintf("%.3f", min(rq3_cv.1$RMSE))` | `r sprintf("%.3f", rq3_final.tab[2, "RMSE"])` |
-| Minutes + Turnovers | `r sprintf("%.3f", min(rq3_cv.2$RMSE))` | `r sprintf("%.3f", rq3_final.tab[1, "RMSE"])` |
+This suggests that turnovers may not consistently improve predictions beyond playing time alone. We retain the model selected through cross-validation to avoid using the test set for model selection.
 
-This suggests that turnovers may not consistently improve predictions beyond playing time alone. We retain our original model selected through cross-validation to avoid using the test set for model selection.
-:::
+::::
 
-## Row {height="100px"}
+## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
+
 05 — RESIDUAL DIAGNOSTICS
+
 :::
 
-## Row {height="370px"}
+## Row {height="490px"}
 
 ```{r}
 #| label: rq3-residuals
 #| title: Residuals vs. Predicted Scoring
 #| fig-width: 7
-#| fig-height: 4
+#| fig-height: 3.8
 
 ggplot(rq3_results, aes(x = predicted, y = residual)) +
   geom_hline(yintercept = 0,
@@ -1777,73 +1764,65 @@ ggplot(rq3_results, aes(x = predicted, y = residual)) +
        y = "Residual (Actual - Predicted)")
 ```
 
+:::: {.card title="Understanding Our Prediction Errors" width="43%"}
+
+::: {style="background-color: #DFE6DA; padding: 10px; border-radius: 5px; text-align: center; font-size: 22px;"}
+
+**Overall Mean Error: `r sprintf("%.3f", rq3_me)` PPG**
+
+:::
+
+The overall mean error is close to zero, indicating little overall directional bias. However, the residual plot shows some curvature and greater variability at higher predicted scoring averages.
+
 ```{r}
-#| label: rq3-hidden-bias
-#| title: Mean Error by Prediction Level
-#| fig-width: 5
-#| fig-height: 4
+#| label: rq3-hidden-bias-table
 
-rq3_bias.df <- data.frame(
-  Group = factor(names(rq3_group_errors),
-                 levels = c("Low", "Middle", "High")),
-  MeanError = as.numeric(rq3_group_errors)
+knitr::kable(
+  data.frame(
+    `Prediction Group` = names(rq3_group_errors),
+    `Mean Error (PPG)` = as.numeric(rq3_group_errors),
+    check.names = FALSE
+  ),
+  digits = 3
 )
-
-ggplot(rq3_bias.df, aes(x = Group, y = MeanError,
-                       fill = MeanError > 0)) +
-  geom_col(width = 0.6) +
-  geom_hline(yintercept = 0, color = primary_color) +
-  geom_text(aes(label = sprintf("%.3f", MeanError),
-                vjust = ifelse(MeanError > 0, -0.5, 1.5)),
-            size = 5, color = primary_color) +
-  scale_fill_manual(values = c("TRUE" = secondary_color,
-                               "FALSE" = accent_color)) +
-  scale_y_continuous(expand = expansion(mult = c(0.2, 0.2))) +
-  labs(x = "Predicted Scoring Group",
-       y = "Mean Residual (PPG)") +
-  theme(legend.position = "none")
 ```
 
-::::: {.card title="Understanding Our Errors" width="30%"}
-::: {style="font-size: 45px; color: #293E34; text-align: center;"}
-**`r sprintf("%.3f", rq3_me)`**
-:::
+The model slightly overpredicts scoring in the low and high prediction groups and underpredicts scoring in the middle group.
 
-::: {style="text-align: center;"}
-Overall Mean Error
-:::
+Positive residuals indicate underprediction, while negative residuals indicate overprediction.
 
-Our overall mean error is close to zero, indicating little overall directional bias.
+::::
 
-However, the residual plot shows some curvature and larger errors among higher predicted scoring averages.
-
-The model slightly overpredicts scoring in the low and high groups and underpredicts scoring in the middle group.
-:::::
-
-## Row {height="100px"}
+## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
+
 06 — DISCUSSION & LIMITATIONS
+
 :::
 
-## Row {height="280px"}
+## Row {height="295px"}
 
-::: {.card title="What Did We Find?" width="57%"}
-Our selected k-NN model achieves an RMSE of **`r sprintf("%.2f", rq3_final.tab[1, "RMSE"])` points per game** and an R² of **`r sprintf("%.1f%%", 100 * rq3_final.tab[1, "R2"])`**, suggesting that scoring averages can be estimated reasonably well without shooting statistics.
+::: {.card title="What Did We Find?" width="55%"}
 
-Playing time is particularly informative, and including more predictors does not necessarily improve prediction performance.
+Our selected k-NN model estimates scoring averages using only **minutes and turnovers**, with predictions differing from actual scoring averages by approximately **`r sprintf("%.2f", rq3_final.tab[1, "MAE"])` points per game** on average.
 
-Our model could help analysts establish a reference for how much a player typically scores compared with statistically similar players. Players who score considerably more or less than expected could be investigated further.
+Playing time alone provides substantial information about scoring. Adding more predictors does not necessarily improve performance.
+
+**Practical Application:** Our model could help analysts establish a scoring reference based on statistically similar players and identify players who score considerably more or less than expected for further investigation.
+
 :::
 
 ::: {.card title="Limitations"}
-- Only one season and `r nrow(rq3_test)` testing players.
+
+- Only one season of data and `r nrow(rq3_test)` held-out players.
 - Players with fewer than five eligible games were excluded.
-- All players receive equal weight regardless of games played.
+- Each player receives equal weight regardless of games played.
 - Regular-season and postseason statistics were combined.
 - Players sharing teams and games may have related statistics.
 - Shooting efficiency and offensive roles are not directly captured.
 - The model estimates same-period scoring averages rather than forecasting future performance.
+
 :::
 
 # CLASS TREE/RF {#rq4}
