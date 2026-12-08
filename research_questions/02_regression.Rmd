@@ -1,0 +1,770 @@
+---
+title: "02_Regression"
+subtitle: "Project 2"
+author: "Anya Agrawal"
+date: "Dec 15, 2026"
+output:
+  pdf_document:
+    highlight: kate
+keep_tex: no
+number_sections: no
+html_document:
+  df_print: paged
+geometry: margin = 0.5in
+header-includes:
+- \usepackage{booktabs}
+- \usepackage{longtable}
+- \usepackage{array}
+- \usepackage{multirow}
+- \usepackage{wrapfig}
+- \usepackage{float}
+- \usepackage{colortbl}
+- \usepackage{pdflscape}
+- \usepackage{tabu}
+- \usepackage{threeparttable}
+- \usepackage{threeparttablex}
+- \usepackage[normalem]{ulem}
+- \usepackage{makecell}
+- \usepackage{xcolor}
+editor_options:
+  chunk_output_type: console
+documentclass: article
+urlcolor: blue
+---
+  
+<!-- The above is set to automatically compile to a .pdf file.   -->
+<!-- It will only succeed if LaTeX is installed. -->
+
+
+```{r setup, include=FALSE}
+# This is the setup chunk
+#  Here you can set global options for the entire document
+
+library(knitr) # I recommend doing this here
+
+library(MASS)
+library(ggplot2)
+library(patchwork)
+library(tidyverse)
+library(here)
+
+library(FNN)
+library(caret)
+
+# Although you can call functions from a library using the following notation
+#  without loading the entire library.
+knitr::opts_chunk$set(echo = TRUE,
+                      comment = NA, # Recommended
+                      fig.path = "./figures/",  # Store all figures here in relative path (make the folder first)
+                      fig.align = "center",
+                      fig.width = 7,
+                      fig.height = 7,
+                      message = FALSE, # Turn off load messages
+                      warning = FALSE, # Turn off warnings
+                      R.options = list(width = 100))
+
+```
+
+\clearpage
+
+```{r include=FALSE}
+# You should not echo this chunk.
+# include=FALSE does more than echo=FALSE, it actually does: echo=FALSE, results='hide', message=FALSE, warning=FALSE, fig.show='hide'
+
+# You should set your working directory at the very beginning of your R Markdown file
+# setwd("~/Dropbox/teaching/FA2020/CMDA_4654/homework/homework1/")
+
+# In linux ~/ is shorthand for /home/username/
+# You should type things out properly for your system
+# Mac: /Users/username/Documents/CMDA4654/Lectures/Lecture_03/.../
+# Windows: C:/Users/username/Documents/etc/Lecture/Lecture_03/.../
+
+
+```
+
+# Research Question: kNN Regression
+
+**How accurately can a WNBA player's average points per game
+be predicted using their playing time and non-scoring 
+performance statistics?**
+
+We want to determine whether a player's playing time and 
+other contributions on the court can be used to estimate 
+their average scoring performance without knowing their
+shooting statistics.
+
+# Data Preparation
+
+## Load Data
+
+```{r}
+rq3 <- read.csv(here("data", "processed",
+                     "player_box_2026_cleaned_V1.csv"))
+
+dim(rq3)
+names(rq3)
+table(rq3$season_type)
+```
+
+## Select Relevant Variables
+
+```{r}
+# Keep the response and potential non-scoring predictors
+rq3 <- rq3[, c("athlete_id", "game_id",
+               "did_not_play", "minutes",
+               "points", "assists", "rebounds",
+               "steals", "blocks", "turnovers",
+               "fouls")]
+
+dim(rq3)
+summary(rq3)
+colSums(is.na(rq3))
+```
+
+## Clean Data
+
+```{r}
+# Examine missing and zero minutes
+table(rq3$did_not_play, is.na(rq3$minutes))
+
+sum(rq3$did_not_play == "false" &
+    rq3$minutes == 0, na.rm = TRUE)
+
+# Check for duplicate player-game observations
+sum(duplicated(rq3[, c("athlete_id", "game_id")]))
+```
+
+```{r}
+# Remove DNPs and observations without positive recorded minutes
+rq3_clean <- rq3[rq3$did_not_play == "false" &
+                  !is.na(rq3$minutes) &
+                  rq3$minutes > 0, ]
+
+dim(rq3_clean)
+colSums(is.na(rq3_clean))
+
+length(unique(rq3_clean$athlete_id))
+```
+
+## Aggregate by Player
+
+```{r}
+# Calculate average per-game statistics for each player
+rq3_players <- rq3_clean %>%
+  group_by(athlete_id) %>%
+  summarise(
+    games = n_distinct(game_id),
+    minutes = mean(minutes),
+    points = mean(points),
+    assists = mean(assists),
+    rebounds = mean(rebounds),
+    steals = mean(steals),
+    blocks = mean(blocks),
+    turnovers = mean(turnovers),
+    fouls = mean(fouls),
+    .groups = "drop"
+  )
+
+dim(rq3_players)
+print(head(rq3_players))
+colSums(is.na(rq3_players))
+
+# Confirm that each player appears only once
+sum(duplicated(rq3_players$athlete_id))
+```
+
+## Distribution of Games Played
+
+```{r}
+summary(rq3_players$games)
+
+ggplot(rq3_players, aes(x = games)) +
+  geom_histogram(binwidth = 2,
+                 fill = "steelblue",
+                 color = "white") +
+  labs(title = "Distribution of Games Played",
+       x = "Games Played",
+       y = "Number of Players") +
+  theme_minimal()
+```
+
+## Minimum Games Requirement
+
+```{r}
+# Examine player retention at different minimum games requirements
+thresholds <- c(1, 3, 5, 10, 15, 20, 25, 30)
+
+retention <- data.frame(
+  Min_Games = thresholds,
+  Players_Retained = sapply(thresholds, function(x) {
+    sum(rq3_players$games >= x)
+  }),
+  Percent_Retained = sapply(thresholds, function(x) {
+    mean(rq3_players$games >= x) * 100
+  })
+)
+
+round(retention, 2)
+```
+
+```{r}
+# Examine retention visually
+ggplot(retention, aes(x = Min_Games, y = Percent_Retained)) +
+  geom_line(color = "steelblue") +
+  geom_point(color = "steelblue", size = 3) +
+  scale_x_continuous(breaks = thresholds) +
+  labs(title = "Player Retention by Minimum Games Played",
+       x = "Minimum Games Played",
+       y = "Percentage of Players Retained") +
+  theme_minimal()
+```
+
+```{r}
+# Require at least five games for more representative averages
+min.games <- 5
+
+rq3_final <- rq3_players[rq3_players$games >= min.games, ]
+
+dim(rq3_final)
+colSums(is.na(rq3_final))
+
+# Percentage of players retained
+100 * nrow(rq3_final) / nrow(rq3_players)
+```
+
+# Train/Test Split
+
+```{r}
+# Randomly split players into training and testing datasets
+set.seed(5526)
+
+index <- sample(1:nrow(rq3_final),
+                size = 0.7 * nrow(rq3_final))
+
+rq3_train <- rq3_final[index, ]
+rq3_test <- rq3_final[-index, ]
+
+dim(rq3_train)
+dim(rq3_test)
+```
+
+```{r}
+# Verify that no players appear in both datasets
+length(intersect(rq3_train$athlete_id,
+                 rq3_test$athlete_id))
+
+# Proportion of observations in each dataset
+nrow(rq3_train) / nrow(rq3_final)
+nrow(rq3_test) / nrow(rq3_final)
+```
+
+# Exploratory Data Analysis
+
+All exploratory analysis used for feature selection is
+performed on the training dataset.
+
+## Summary Statistics
+
+```{r}
+predictors <- c("minutes", "assists", "rebounds",
+                "steals", "blocks", "turnovers",
+                "fouls")
+
+summary(rq3_train[, c("points", predictors)])
+```
+
+```{r}
+# Examine the standard deviation of each variable
+round(sapply(rq3_train[, c("points", predictors)], sd), 3)
+```
+
+## Distribution of Average Points per Game
+
+```{r}
+ggplot(rq3_train, aes(x = points)) +
+  geom_histogram(binwidth = 2,
+                 fill = "steelblue",
+                 color = "white") +
+  labs(title = "Distribution of Average Points per Game",
+       x = "Average Points per Game",
+       y = "Number of Players") +
+  theme_minimal()
+```
+
+## Distribution of Predictor Variables
+
+```{r}
+predictor.df <- rq3_train[, predictors] %>%
+  pivot_longer(cols = everything(),
+               names_to = "Statistic",
+               values_to = "Value")
+
+ggplot(predictor.df, aes(x = Value)) +
+  geom_histogram(bins = 15,
+                 fill = "steelblue",
+                 color = "white") +
+  facet_wrap(~ Statistic, scales = "free_x") +
+  labs(title = "Distribution of Candidate Predictors",
+       x = "Average per Game",
+       y = "Number of Players") +
+  theme_minimal()
+```
+
+## Relationship Between Playing Time and Scoring
+
+```{r}
+ggplot(rq3_train, aes(x = minutes, y = points)) +
+  geom_point(alpha = 0.7, color = "steelblue") +
+  labs(title = "Playing Time vs. Average Scoring",
+       x = "Average Minutes per Game",
+       y = "Average Points per Game") +
+  theme_minimal()
+```
+
+## Relationship Between Predictors and the Response
+
+```{r}
+eda.df <- rq3_train[, c("points", predictors)] %>%
+  pivot_longer(cols = -points,
+               names_to = "Statistic",
+               values_to = "Value")
+
+ggplot(eda.df, aes(x = Value, y = points)) +
+  geom_point(alpha = 0.7, color = "steelblue") +
+  facet_wrap(~ Statistic, scales = "free_x") +
+  labs(title = "Relationships Between Predictors and Scoring",
+       x = "Average Statistic per Game",
+       y = "Average Points per Game") +
+  theme_minimal()
+```
+
+## Correlation Analysis
+
+```{r}
+# Calculate correlations between the response and predictors
+cor.mat <- cor(rq3_train[, c("points", predictors)])
+
+round(cor.mat, 2)
+```
+
+```{r}
+# Rank predictors by their correlation with average scoring
+round(sort(cor.mat[-1, "points"],
+           decreasing = TRUE), 3)
+```
+
+## Correlations with Average Points per Game
+
+```{r}
+cor.df <- data.frame(
+  Predictor = predictors,
+  Correlation = cor.mat[predictors, "points"]
+)
+
+ggplot(cor.df,
+       aes(x = reorder(Predictor, Correlation),
+           y = Correlation)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Predictor Correlations with Average Scoring",
+       x = "Predictor",
+       y = "Correlation") +
+  theme_minimal()
+```
+
+## Correlation Matrix Visualization
+
+```{r}
+cor.df <- as.data.frame(as.table(cor.mat))
+
+ggplot(cor.df, aes(x = Var1, y = Var2, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = round(Freq, 2)), size = 3.5) +
+  scale_fill_gradient2(low = "firebrick",
+                       mid = "white",
+                       high = "steelblue",
+                       midpoint = 0,
+                       limits = c(-1, 1)) +
+  labs(title = "Correlation Matrix",
+       x = NULL,
+       y = NULL,
+       fill = "Correlation") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+# Feature Selection
+
+```{r}
+# Compare three sets of predictors
+predictors.1 <- c("minutes")
+
+predictors.2 <- c("minutes", "turnovers")
+
+predictors.3 <- c("minutes", "assists", "rebounds",
+                  "steals", "blocks", "turnovers",
+                  "fouls")
+```
+
+# Model Development
+
+## Regression Metrics
+
+```{r}
+# Calculate regression performance metrics
+reg_metrics <- function(y, yhat) {
+  e <- y - yhat
+
+  c(RMSE = sqrt(mean(e^2)),
+    MAE = mean(abs(e)),
+    R2 = 1 - sum(e^2) / sum((y - mean(y))^2))
+}
+```
+
+## Prepare the Response
+
+```{r}
+train.y <- rq3_train$points
+
+length(train.y)
+```
+
+# Cross-Validation and Hyperparameter Tuning
+
+## Create Cross-Validation Folds
+
+```{r}
+set.seed(5526)
+
+k.grid <- 1:100
+
+folds <- sample(rep(1:5, length.out = length(train.y)))
+
+table(folds)
+```
+
+## Cross-Validation Function
+
+```{r}
+# Standardize predictors separately within each fold
+cv_knn_reg <- function(k, train.X) {
+
+  rowMeans(sapply(1:5, function(v) {
+
+    fit.X <- scale(train.X[folds != v, , drop = FALSE])
+
+    val.X <- scale(train.X[folds == v, , drop = FALSE],
+                   center = attr(fit.X, "scaled:center"),
+                   scale = attr(fit.X, "scaled:scale"))
+
+    pred <- knn.reg(fit.X, val.X,
+                    train.y[folds != v], k = k)$pred
+
+    reg_metrics(train.y[folds == v], pred)
+
+  }))
+}
+```
+
+## Model 1: Minutes Only
+
+```{r}
+train.X <- rq3_train[, predictors.1, drop = FALSE]
+
+knn.cv.1 <- data.frame(
+  k = k.grid,
+  t(sapply(k.grid, cv_knn_reg, train.X = train.X))
+)
+
+head(knn.cv.1)
+
+knn.cv.1[which.min(knn.cv.1$RMSE), ]
+```
+
+## Model 2: Minutes and Turnovers
+
+```{r}
+train.X <- rq3_train[, predictors.2]
+
+knn.cv.2 <- data.frame(
+  k = k.grid,
+  t(sapply(k.grid, cv_knn_reg, train.X = train.X))
+)
+
+head(knn.cv.2)
+
+knn.cv.2[which.min(knn.cv.2$RMSE), ]
+```
+
+## Model 3: All Seven Predictors
+
+```{r}
+train.X <- rq3_train[, predictors.3]
+
+knn.cv.3 <- data.frame(
+  k = k.grid,
+  t(sapply(k.grid, cv_knn_reg, train.X = train.X))
+)
+
+head(knn.cv.3)
+
+knn.cv.3[which.min(knn.cv.3$RMSE), ]
+```
+
+## Compare Cross-Validation Results
+
+```{r}
+cv.tab <- rbind(
+  "Minutes Only" =
+    knn.cv.1[which.min(knn.cv.1$RMSE), ],
+
+  "Minutes and Turnovers" =
+    knn.cv.2[which.min(knn.cv.2$RMSE), ],
+
+  "All Seven Predictors" =
+    knn.cv.3[which.min(knn.cv.3$RMSE), ]
+)
+
+round(cv.tab, 3)
+```
+
+## Cross-Validation Tuning Curve
+
+```{r}
+ggplot() +
+  geom_line(data = knn.cv.1,
+            aes(x = k, y = RMSE,
+                color = "Minutes Only")) +
+  geom_line(data = knn.cv.2,
+            aes(x = k, y = RMSE,
+                color = "Minutes and Turnovers")) +
+  geom_line(data = knn.cv.3,
+            aes(x = k, y = RMSE,
+                color = "All Seven Predictors")) +
+  labs(title = "kNN Cross-Validation RMSE",
+       x = "Number of Neighbors (k)",
+       y = "CV RMSE",
+       color = "Predictor Set") +
+  theme_minimal()
+```
+
+## Mean Baseline
+
+```{r}
+# Predict the mean of the fitting observations in each fold
+baseline.cv <- rowMeans(sapply(1:5, function(v) {
+
+  baseline.pred <- rep(mean(train.y[folds != v]),
+                       sum(folds == v))
+
+  reg_metrics(train.y[folds == v], baseline.pred)
+
+}))
+
+round(baseline.cv, 3)
+```
+
+# Final kNN Regression Model
+
+## Select Final Predictors and k
+
+```{r}
+# Select the model with the lowest CV RMSE
+predictors <- predictors.2
+
+k.best <- knn.cv.2$k[which.min(knn.cv.2$RMSE)]
+
+predictors
+k.best
+
+# Examine the five best values of k
+head(knn.cv.2[order(knn.cv.2$RMSE), ], 5)
+```
+
+## Prepare Training and Testing Data
+
+```{r}
+train.X <- rq3_train[, predictors]
+test.X <- rq3_test[, predictors]
+
+train.y <- rq3_train$points
+test.y <- rq3_test$points
+
+dim(train.X)
+dim(test.X)
+```
+
+## Standardize Predictors
+
+```{r}
+# Standardize using training means and standard deviations
+train.X.s <- scale(train.X)
+
+test.X.s <- scale(test.X,
+                  center = attr(train.X.s, "scaled:center"),
+                  scale = attr(train.X.s, "scaled:scale"))
+
+head(train.X.s)
+head(test.X.s)
+```
+
+## Training and Cross-Validation RMSE
+
+```{r}
+train_rmse <- function(k) {
+  pred <- knn.reg(train.X.s, train.X.s, train.y,
+                  k = k)$pred
+
+  reg_metrics(train.y, pred)["RMSE"]
+}
+
+knn.cv.2$Train.RMSE <- sapply(k.grid, train_rmse)
+```
+
+```{r}
+ggplot(knn.cv.2, aes(x = k)) +
+  geom_line(aes(y = Train.RMSE, color = "Training")) +
+  geom_line(aes(y = RMSE, color = "Cross-Validation")) +
+  geom_vline(xintercept = k.best, linetype = "dashed") +
+  labs(title = "kNN Regression Hyperparameter Tuning",
+       x = "Number of Neighbors (k)",
+       y = "RMSE",
+       color = "Dataset") +
+  theme_minimal()
+```
+
+## Make Predictions
+
+```{r}
+knn.pred <- knn.reg(train.X.s, test.X.s, train.y,
+                    k = k.best)$pred
+
+head(knn.pred)
+
+reg_metrics(test.y, knn.pred)
+```
+
+# Model Evaluation
+
+## Mean Baseline
+
+```{r}
+# Predict the average PPG of the training players
+baseline.pred <- rep(mean(train.y), length(test.y))
+
+reg_metrics(test.y, baseline.pred)
+```
+
+## Minutes-Only Comparison
+
+```{r}
+# Evaluate whether turnovers improve upon minutes alone
+train.min <- scale(rq3_train[, predictors.1, drop = FALSE])
+
+test.min <- scale(rq3_test[, predictors.1, drop = FALSE],
+                  center = attr(train.min, "scaled:center"),
+                  scale = attr(train.min, "scaled:scale"))
+
+k.min <- knn.cv.1$k[which.min(knn.cv.1$RMSE)]
+
+minutes.pred <- knn.reg(train.min, test.min, train.y,
+                        k = k.min)$pred
+
+reg_metrics(test.y, minutes.pred)
+```
+
+## Final Performance Comparison
+
+```{r}
+final.tab <- rbind(
+  "kNN (Minutes and Turnovers)" =
+    reg_metrics(test.y, knn.pred),
+
+  "kNN (Minutes Only)" =
+    reg_metrics(test.y, minutes.pred),
+
+  "Mean Baseline" =
+    reg_metrics(test.y, baseline.pred)
+)
+
+round(final.tab, 3)
+```
+
+## Mean Error
+
+```{r}
+mean_error <- function(y, yhat) mean(y - yhat)
+
+c(ME = mean_error(test.y, knn.pred),
+  MAE = mean(abs(test.y - knn.pred)))
+```
+
+# Residual Diagnostics
+
+## Hidden Bias
+
+```{r}
+# Examine mean residuals across prediction levels
+pred.third <- cut(knn.pred,
+                  quantile(knn.pred, c(0, 1/3, 2/3, 1)),
+                  include.lowest = TRUE,
+                  labels = c("low", "middle", "high"))
+
+tapply(test.y - knn.pred, pred.third, mean) |> round(3)
+```
+
+## Residual Plot
+
+```{r}
+resid.df <- data.frame(pred = knn.pred,
+                       resid = test.y - knn.pred)
+
+ggplot(resid.df, aes(pred, resid)) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  geom_point(alpha = 0.7, color = "steelblue") +
+  geom_smooth(method = "loess", se = FALSE,
+              color = "#E87722") +
+  labs(x = "Predicted Points per Game",
+       y = "Residual (actual - predicted)",
+       title = paste0("kNN, k = ", k.best, " (test set)")) +
+  theme_minimal()
+```
+
+## Predicted vs. Actual Points per Game
+
+```{r}
+pa.df <- data.frame(actual = test.y, kNN = knn.pred)
+
+ggplot(pa.df, aes(kNN, actual)) +
+  geom_abline(slope = 1, intercept = 0,
+              linetype = "dashed") +
+  geom_point(alpha = 0.7, color = "steelblue") +
+  coord_equal() +
+  labs(title = "Predicted vs. Actual Points per Game",
+       x = "Predicted Points per Game",
+       y = "Actual Points per Game") +
+  theme_minimal()
+```
+
+## Examine Individual Predictions
+
+```{r}
+results <- data.frame(
+  athlete_id = rq3_test$athlete_id,
+  minutes = rq3_test$minutes,
+  turnovers = rq3_test$turnovers,
+  actual = test.y,
+  predicted = knn.pred,
+  residual = test.y - knn.pred
+)
+
+head(results)
+
+# Players whose scoring averages were most underestimated
+head(results[order(results$residual, decreasing = TRUE), ], 5)
+
+# Players whose scoring averages were most overestimated
+head(results[order(results$residual), ], 5)
+```
+
+# Discussion and Limitations
