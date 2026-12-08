@@ -1,0 +1,405 @@
+
+
+
+```{r}
+
+library(tidyverse)
+library(here)
+library(knitr)
+library(car)
+library(pROC)
+
+wnba_2026 <- read.csv(
+  here("data", "processed", 
+       "player_box_2026_cleaned_V1.csv")
+)
+
+dim(wnba_2026)
+
+dd_data <- wnba_2026 %>%
+  filter(
+    did_not_play == "false",
+    game_id != 401857320
+  ) %>%
+  mutate(
+    game_date = as.Date(game_date),
+    double_double = as.integer(
+      ((points >= 10) +
+       (rebounds >= 10) +
+       (assists >= 10) +
+       (steals >= 10) +
+       (blocks >= 10)) >= 2
+    )
+  )
+
+table(dd_data$double_double)
+
+prop.table(table(dd_data$double_double))
+
+
+
+dd_data <- dd_data %>%
+  group_by(athlete_id) %>%
+  arrange(game_date, game_id, .by_group = TRUE) %>%
+  mutate(
+    across(
+      c(points, rebounds, assists, minutes,
+        steals, blocks, turnovers, double_double),
+
+      ~ (lag(.x, 1) +
+         lag(.x, 2) +
+         lag(.x, 3) +
+         lag(.x, 4) +
+         lag(.x, 5)) / 5,
+
+      .names = "{.col}_last5"
+    ),
+
+    days_since_appearance = as.numeric(
+      game_date - lag(game_date)
+    )
+  ) %>%
+  ungroup()
+
+dd_model_data <- dd_data %>%
+  select(
+    game_date,
+    athlete_id,
+    double_double,
+    points_last5,
+    rebounds_last5,
+    assists_last5,
+    minutes_last5,
+    steals_last5,
+    blocks_last5,
+    turnovers_last5,
+    double_double_last5,
+    days_since_appearance,
+    athlete_position_name,
+    home_away
+  ) %>%
+  mutate(
+    athlete_position_name = factor(athlete_position_name),
+    home_away = factor(home_away)
+  ) %>%
+  drop_na()
+
+dim(dd_model_data)
+
+table(dd_model_data$double_double)
+
+prop.table(table(dd_model_data$double_double))
+
+dates <- sort(unique(dd_model_data$game_date))
+
+cutoff1 <- dates[floor(0.60 * length(dates))]
+cutoff2 <- dates[floor(0.80 * length(dates))]
+
+dd_train <- dd_model_data %>%
+  filter(game_date <= cutoff1)
+
+dd_valid <- dd_model_data %>%
+  filter(game_date > cutoff1,
+         game_date <= cutoff2)
+
+dd_test <- dd_model_data %>%
+  filter(game_date > cutoff2)
+
+split_summary <- data.frame(
+  Dataset = c("Training", "Validation", "Testing"),
+  Observations = c(
+    nrow(dd_train),
+    nrow(dd_valid),
+    nrow(dd_test)
+  ),
+  Double_Doubles = c(
+    sum(dd_train$double_double),
+    sum(dd_valid$double_double),
+    sum(dd_test$double_double)
+  ),
+  DD_Percentage = 100 * c(
+    mean(dd_train$double_double),
+    mean(dd_valid$double_double),
+    mean(dd_test$double_double)
+  )
+)
+
+kable(split_summary, digits = 2)
+
+```
+
+
+```{r}
+dd_full <- glm(
+  double_double ~
+    points_last5 +
+    rebounds_last5 +
+    assists_last5 +
+    minutes_last5 +
+    steals_last5 +
+    blocks_last5 +
+    turnovers_last5 +
+    double_double_last5 +
+    days_since_appearance +
+    athlete_position_name +
+    home_away,
+  data = dd_train,
+  family = binomial(link = "logit")
+)
+
+summary(dd_full)
+
+
+dd_null <- glm(
+  double_double ~ 1,
+  data = dd_train,
+  family = binomial
+)
+
+anova(dd_null, dd_full, test = "Chisq")
+
+# McFadden pseudo R-squared
+1 - dd_full$deviance / dd_full$null.deviance
+library(car)
+
+vif(dd_full)
+
+```
+```{r}
+dd_step <- step(
+  dd_full,
+  direction = "backward",
+  trace = 0
+)
+
+summary(dd_step)
+
+AIC(dd_full, dd_step)
+
+vif(dd_step)
+dd_reduced <- glm(
+  double_double ~
+    points_last5 +
+    rebounds_last5 +
+    assists_last5 +
+    turnovers_last5 +
+    athlete_position_name,
+  data = dd_train,
+  family = binomial(link = "logit")
+)
+
+summary(dd_reduced)
+
+vif(dd_reduced)
+
+dd_models <- list(
+  Full = dd_full,
+  Stepwise = dd_step,
+  Reduced = dd_reduced
+)
+
+dd_model_comparison <- data.frame(
+  Model = names(dd_models),
+
+  AIC = sapply(dd_models, AIC),
+
+  McFadden_R2 = sapply(dd_models, function(m) {
+    1 - m$deviance / m$null.deviance
+  }),
+
+  Validation_AUC = sapply(dd_models, function(m) {
+    prob <- predict(m, newdata = dd_valid,
+                    type = "response")
+
+    as.numeric(auc(roc(
+      dd_valid$double_double,
+      prob,
+      levels = c(0, 1),
+      direction = "<",
+      quiet = TRUE
+    )))
+  })
+)
+
+kable(dd_model_comparison, digits = 4,
+      caption = "Logistic Regression Model Comparison")
+```
+
+
+
+```{r}
+
+
+dd_final <- glm(
+  double_double ~
+    points_last5 +
+    rebounds_last5 +
+    assists_last5 +
+    turnovers_last5 +
+    athlete_position_name,
+  data = dd_train,
+  family = binomial(link = "logit")
+)
+coef_table <- as.data.frame(
+  summary(dd_final)$coefficients
+)
+
+coef_table <- data.frame(
+  Predictor = rownames(coef_table),
+  Estimate = coef_table$Estimate,
+  Odds_Ratio = exp(coef_table$Estimate),
+  P_Value = coef_table$`Pr(>|z|)`
+)
+
+kable(coef_table, digits = 4,
+      caption = "Final Logistic Regression Coefficients")
+
+
+
+
+valid_prob <- predict(
+  dd_final,
+  newdata = dd_valid,
+  type = "response"
+)
+
+threshold_results <- map_dfr(
+  seq(0.01, 0.99, by = 0.01),
+  function(t) {
+
+    pred <- as.integer(valid_prob >= t)
+    actual <- dd_valid$double_double
+
+    sensitivity <- mean(pred[actual == 1] == 1)
+    specificity <- mean(pred[actual == 0] == 0)
+
+    data.frame(
+      Threshold = t,
+      Sensitivity = sensitivity,
+      Specificity = specificity,
+      Balanced_Accuracy = 
+        (sensitivity + specificity) / 2
+    )
+  }
+)
+
+best_threshold <- threshold_results %>%
+  slice_max(
+    Balanced_Accuracy,
+    n = 1,
+    with_ties = FALSE
+  )
+
+kable(best_threshold, digits = 4)
+
+
+
+
+ggplot(threshold_results,
+       aes(x = Threshold, y = Balanced_Accuracy)) +
+  geom_line(color = "steelblue", linewidth = 1) +
+  geom_vline(
+    xintercept = best_threshold$Threshold,
+    linetype = "dashed",
+    color = "red"
+  ) +
+  labs(
+    title = "Classification Threshold Selection",
+    x = "Probability Threshold",
+    y = "Validation Balanced Accuracy"
+  ) +
+  theme_minimal()
+
+
+
+test_prob <- predict(
+  dd_final,
+  newdata = dd_test,
+  type = "response"
+)
+
+test_pred <- as.integer(
+  test_prob >= best_threshold$Threshold
+)
+
+conf_matrix <- table(
+  Actual = factor(dd_test$double_double,
+                  levels = c(0, 1)),
+  Predicted = factor(test_pred,
+                     levels = c(0, 1))
+)
+
+kable(conf_matrix,
+      caption = "Test Set Confusion Matrix")
+
+
+
+TN <- conf_matrix[1, 1]
+FP <- conf_matrix[1, 2]
+FN <- conf_matrix[2, 1]
+TP <- conf_matrix[2, 2]
+
+accuracy <- (TP + TN) / sum(conf_matrix)
+
+sensitivity <- TP / (TP + FN)
+
+specificity <- TN / (TN + FP)
+
+balanced_accuracy <- (sensitivity + specificity) / 2
+
+precision <- if (TP + FP > 0) {
+  TP / (TP + FP)
+} else {
+  NA_real_
+}
+
+test_roc <- roc(
+  dd_test$double_double,
+  test_prob,
+  levels = c(0, 1),
+  direction = "<",
+  quiet = TRUE
+)
+
+test_auc <- as.numeric(auc(test_roc))
+
+baseline_accuracy <- mean(dd_test$double_double == 0)
+
+performance_table <- data.frame(
+  Metric = c(
+    "Accuracy",
+    "Error Rate",
+    "Sensitivity",
+    "Specificity",
+    "Balanced Accuracy",
+    "Precision",
+    "AUC"
+  ),
+  Logistic_Regression = c(
+    accuracy,
+    1 - accuracy,
+    sensitivity,
+    specificity,
+    balanced_accuracy,
+    precision,
+    test_auc
+  ),
+  Baseline = c(
+    baseline_accuracy,
+    1 - baseline_accuracy,
+    0,
+    1,
+    0.5,
+    NA,
+    0.5
+  )
+)
+
+kable(performance_table, digits = 4,
+      caption = "Test Set Predictive Performance")
+```
+
+The final logistic regression model demonstrated that recent player performance and playing position are useful predictors of double-doubles in the WNBA. The model achieved a test AUC of 0.9197 and a balanced accuracy of 83.03%, compared to the baseline balanced accuracy of 50%. A classification threshold of 0.05 was selected because it maximized balanced accuracy on the validation dataset. Although this lower threshold resulted in more false positives, it allowed the model to correctly identify 60 of the 70 actual double-doubles in the test dataset. Rebounds had the largest positive estimated effect on the odds of recording a double-double per additional unit among the numerical predictors. While the model achieved a lower overall accuracy than the baseline, it was considerably more effective at identifying double-double performances. These results could help coaches and sports analysts identify potential double-double candidates based on recent performance, although the relatively low precision of 22.73% remains a limitation.
+
+Additionally, repeated observations from the same players may introduce dependence between observations, which is a limitation when interpreting coefficient significance.
+

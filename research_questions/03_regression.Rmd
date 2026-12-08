@@ -1,0 +1,903 @@
+```{r}
+# ==========================================================
+# 1. LIBRARIES AND DATA
+# ==========================================================
+
+library(tidyverse)
+library(here)
+library(knitr)
+library(car)
+library(lmtest)
+library(corrplot)
+library(caret)
+
+wnba_2026 <- read.csv(
+  here("data", "processed",
+       "player_box_2026_cleaned_V1.csv")
+)
+
+
+# ==========================================================
+# 2. DATA CLEANING
+# ==========================================================
+
+shooting_data <- wnba_2026 %>%
+  filter(
+    did_not_play == "false",
+    game_id != 401857320,
+    season_type %in% c("Regular", "2")
+  ) %>%
+  mutate(
+    game_date = as.Date(game_date),
+
+    two_point_attempts =
+      field_goals_attempted -
+      three_point_field_goals_attempted,
+
+    two_point_made =
+      field_goals_made -
+      three_point_field_goals_made
+  ) %>%
+  drop_na(
+    minutes,
+    two_point_attempts,
+    two_point_made,
+    three_point_field_goals_attempted,
+    three_point_field_goals_made
+  )
+
+# Split season into two halves
+
+season_dates <- sort(unique(shooting_data$game_date))
+
+midpoint <- season_dates[
+  floor(length(season_dates) / 2)
+]
+
+first_half <- shooting_data %>%
+  filter(game_date <= midpoint)
+
+second_half <- shooting_data %>%
+  filter(game_date > midpoint)
+
+
+# ==========================================================
+# 3. PLAYER-LEVEL AGGREGATION
+# ==========================================================
+
+first_half_players <- first_half %>%
+  arrange(game_date) %>%
+  group_by(athlete_id) %>%
+  summarise(
+    player_name = first(athlete_display_name),
+    position = first(athlete_position_name),
+    headshot = first(athlete_headshot_href),
+
+    first_half_games = n(),
+
+    first_half_mpg = mean(minutes),
+
+    first_half_3pa =
+      mean(three_point_field_goals_attempted),
+
+    first_half_2pa =
+      mean(two_point_attempts),
+
+    first_half_3pm =
+      mean(three_point_field_goals_made),
+
+    first_half_2pm =
+      mean(two_point_made),
+
+    total_3pa =
+      sum(three_point_field_goals_attempted),
+
+    total_2pa =
+      sum(two_point_attempts),
+
+    first_half_3pct = if_else(
+      total_3pa > 0,
+      sum(three_point_field_goals_made) / total_3pa,
+      NA_real_
+    ),
+
+    first_half_2pct = if_else(
+      total_2pa > 0,
+      sum(two_point_made) / total_2pa,
+      NA_real_
+    ),
+
+    .groups = "drop"
+  )
+
+
+second_half_players <- second_half %>%
+  group_by(athlete_id) %>%
+  summarise(
+    second_half_games = n(),
+
+    second_half_3pa =
+      mean(three_point_field_goals_attempted),
+
+    second_half_3pm =
+      mean(three_point_field_goals_made),
+
+    .groups = "drop"
+  )
+
+
+# Combine first-half and second-half statistics
+
+shooting_reg <- first_half_players %>%
+  inner_join(
+    second_half_players,
+    by = "athlete_id"
+  ) %>%
+  filter(
+    first_half_games >= 5,
+    second_half_games >= 5
+  ) %>%
+  mutate(
+    position = factor(position)
+  ) %>%
+  drop_na(
+    first_half_3pa,
+    first_half_2pa,
+    first_half_3pct,
+    first_half_2pct,
+    first_half_mpg,
+    second_half_3pa,
+    position
+  )
+
+# Dataset summary
+
+shooting_reg %>%
+  summarise(
+    Players = n(),
+    Mean_First_Half_3PA = mean(first_half_3pa),
+    Mean_Second_Half_3PA = mean(second_half_3pa),
+    SD_Second_Half_3PA = sd(second_half_3pa),
+    Minimum = min(second_half_3pa),
+    Maximum = max(second_half_3pa)
+  ) %>%
+  kable(digits = 3)
+
+table(shooting_reg$position)
+
+
+# ==========================================================
+# 4. TRAINING AND TESTING SPLIT
+# ==========================================================
+
+set.seed(4654)
+
+train_index <- sample(
+  seq_len(nrow(shooting_reg)),
+  size = floor(0.80 * nrow(shooting_reg))
+)
+
+shoot_train <- shooting_reg[train_index, ]
+
+shoot_test <- shooting_reg[-train_index, ]
+
+data.frame(
+  Dataset = c("Training", "Testing"),
+  Players = c(nrow(shoot_train), nrow(shoot_test))
+) %>%
+  kable()
+
+
+# ==========================================================
+# 5. EXPLORATORY DATA ANALYSIS
+# ==========================================================
+
+# Dashboard colors
+
+primary_color <- "#293E34"
+secondary_color <- "#526956"
+accent_color <- "#B65F43"
+comparison_color <- "#C1A16B"
+
+
+# Response variable distribution
+
+ggplot(shoot_train, aes(x = second_half_3pa)) +
+  geom_histogram(
+    bins = 20,
+    fill = secondary_color,
+    color = "white"
+  ) +
+  labs(
+    title = "Distribution of Second-Half Three-Point Attempts",
+    x = "Three-Point Attempts per Game",
+    y = "Number of Players"
+  ) +
+  theme_minimal()
+
+
+# Correlation analysis
+
+shoot_cor <- shoot_train %>%
+  select(
+    second_half_3pa,
+    first_half_3pa,
+    first_half_2pa,
+    first_half_3pct,
+    first_half_2pct,
+    first_half_mpg
+  ) %>%
+  cor()
+
+corrplot(
+  shoot_cor,
+  method = "color",
+  type = "upper",
+  addCoef.col = "black",
+  tl.col = "black",
+  tl.srt = 45,
+  number.cex = 0.8
+)
+
+
+# Correlations with response
+
+data.frame(
+  Predictor = rownames(shoot_cor),
+  Correlation = unname(shoot_cor[, "second_half_3pa"])
+) %>%
+  filter(Predictor != "second_half_3pa") %>%
+  arrange(desc(abs(Correlation))) %>%
+  kable(digits = 3, row.names = FALSE)
+
+
+# First-half vs second-half three-point volume
+
+ggplot(
+  shoot_train,
+  aes(x = first_half_3pa, y = second_half_3pa)
+) +
+  geom_point(
+    color = secondary_color,
+    alpha = 0.65,
+    size = 2.5
+  ) +
+  geom_smooth(
+    method = "lm",
+    color = accent_color,
+    se = TRUE
+  ) +
+  labs(
+    title = "Does Three-Point Shooting Volume Persist?",
+    x = "First-Half Three-Point Attempts per Game",
+    y = "Second-Half Three-Point Attempts per Game"
+  ) +
+  theme_minimal()
+
+
+# Three-point shooting volume by position
+
+ggplot(
+  shoot_train,
+  aes(
+    x = position,
+    y = second_half_3pa,
+    fill = position
+  )
+) +
+  geom_boxplot() +
+  scale_fill_manual(
+    values = c(
+      "Center" = accent_color,
+      "Forward" = comparison_color,
+      "Guard" = secondary_color
+    )
+  ) +
+  labs(
+    title = "Three-Point Shooting Volume by Position",
+    x = "Position",
+    y = "Second-Half Three-Point Attempts per Game"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+
+# ==========================================================
+# 6. FIT MULTIPLE LINEAR REGRESSION
+# ==========================================================
+
+shoot_full <- lm(
+  second_half_3pa ~
+    first_half_3pa +
+    first_half_2pa +
+    first_half_3pct +
+    first_half_2pct +
+    first_half_mpg +
+    position,
+  data = shoot_train
+)
+
+summary(shoot_full)
+
+vif(shoot_full)
+
+
+# Null model
+
+shoot_null <- lm(
+  second_half_3pa ~ 1,
+  data = shoot_train
+)
+
+anova(shoot_null, shoot_full)
+
+
+# Simple model using previous three-point volume
+
+shoot_simple <- lm(
+  second_half_3pa ~ first_half_3pa,
+  data = shoot_train
+)
+
+summary(shoot_simple)
+
+# Do additional predictors improve model fit?
+
+anova(shoot_simple, shoot_full)
+
+
+# ==========================================================
+# 7. MODEL SELECTION
+# ==========================================================
+
+shoot_step <- step(
+  shoot_full,
+  direction = "backward",
+  trace = 0
+)
+
+summary(shoot_step)
+
+formula(shoot_step)
+
+if (length(attr(terms(shoot_step), "term.labels")) > 1) {
+  print(vif(shoot_step))
+}
+
+
+# Compare candidate models
+
+shoot_models <- list(
+  "Simple Model" = shoot_simple,
+  "Full Model" = shoot_full,
+  "Stepwise Model" = shoot_step
+)
+
+model_comparison <- imap_dfr(
+  shoot_models,
+  function(model, name) {
+    data.frame(
+      Model = name,
+      AIC = AIC(model),
+      R2 = summary(model)$r.squared,
+      Adjusted_R2 = summary(model)$adj.r.squared,
+      Residual_SE = sigma(model)
+    )
+  }
+)
+
+kable(model_comparison, digits = 4)
+
+
+# ==========================================================
+# 8. 5-FOLD CROSS-VALIDATION
+# ==========================================================
+
+# Repeat model selection inside each training fold
+# to avoid using validation observations for selection.
+
+set.seed(4654)
+
+folds <- createFolds(
+  shoot_train$second_half_3pa,
+  k = 5
+)
+
+cv_results <- map_dfr(
+  seq_along(folds),
+  function(i) {
+
+    validation <- shoot_train[folds[[i]], ]
+    training <- shoot_train[-folds[[i]], ]
+
+    cv_simple <- lm(
+      formula(shoot_simple),
+      data = training
+    )
+
+    cv_full <- lm(
+      formula(shoot_full),
+      data = training
+    )
+
+    cv_step <- step(
+      cv_full,
+      direction = "backward",
+      trace = 0
+    )
+
+    actual <- validation$second_half_3pa
+
+    data.frame(
+      Fold = i,
+
+      Model = c(
+        "Mean Baseline",
+        "Previous 3PA Baseline",
+        "Simple Model",
+        "Full Model",
+        "Stepwise Model"
+      ),
+
+      RMSE = c(
+        sqrt(mean(
+          (actual - mean(training$second_half_3pa))^2
+        )),
+
+        sqrt(mean(
+          (actual - validation$first_half_3pa)^2
+        )),
+
+        sqrt(mean(
+          (actual - predict(cv_simple, validation))^2
+        )),
+
+        sqrt(mean(
+          (actual - predict(cv_full, validation))^2
+        )),
+
+        sqrt(mean(
+          (actual - predict(cv_step, validation))^2
+        ))
+      )
+    )
+  }
+)
+
+cv_summary <- cv_results %>%
+  group_by(Model) %>%
+  summarise(
+    CV_RMSE = mean(RMSE),
+    SD_RMSE = sd(RMSE),
+    .groups = "drop"
+  ) %>%
+  arrange(CV_RMSE)
+
+kable(cv_summary, digits = 4)
+
+
+# ==========================================================
+# 9. SELECT FINAL MODEL
+# ==========================================================
+
+# Provisional choice: stepwise model.
+# Confirm using AIC, adjusted R2, CV and diagnostics
+# before evaluating the test set.
+
+shoot_final <- shoot_step
+
+summary(shoot_final)
+
+
+# ==========================================================
+# 10. MODEL ASSUMPTIONS
+# ==========================================================
+
+# Multicollinearity
+
+if (length(attr(terms(shoot_final), "term.labels")) > 1) {
+  print(vif(shoot_final))
+}
+
+# Constant variance
+
+bptest(shoot_final)
+
+# Residual normality
+
+shapiro.test(residuals(shoot_final))
+
+# Diagnostic plots
+
+par(mfrow = c(2, 2))
+
+plot(shoot_final)
+
+par(mfrow = c(1, 1))
+
+
+# Influential observations
+
+shoot_train %>%
+  mutate(
+    Cooks_Distance = cooks.distance(shoot_final)
+  ) %>%
+  arrange(desc(Cooks_Distance)) %>%
+  select(
+    player_name,
+    first_half_3pa,
+    second_half_3pa,
+    Cooks_Distance
+  ) %>%
+  head(5) %>%
+  kable(digits = 4)
+
+
+# ==========================================================
+# 11. TEST SET PREDICTIONS
+# Run after confirming the final model.
+# ==========================================================
+
+shoot_pred <- predict(
+  shoot_final,
+  newdata = shoot_test
+)
+
+shoot_actual <- shoot_test$second_half_3pa
+
+
+# Required mean baseline
+
+mean_baseline <- rep(
+  mean(shoot_train$second_half_3pa),
+  nrow(shoot_test)
+)
+
+
+# Previous shooting volume baseline
+
+previous_baseline <- shoot_test$first_half_3pa
+
+
+# ==========================================================
+# 12. PREDICTIVE PERFORMANCE
+# ==========================================================
+
+rmse <- function(actual, predicted) {
+  sqrt(mean((actual - predicted)^2))
+}
+
+mae <- function(actual, predicted) {
+  mean(abs(actual - predicted))
+}
+
+test_r2 <- function(actual, predicted) {
+  1 - sum((actual - predicted)^2) /
+    sum((actual - mean(actual))^2)
+}
+
+
+shoot_performance <- data.frame(
+  Model = c(
+    "Mean Baseline",
+    "Previous 3PA Baseline",
+    "Linear Regression"
+  ),
+
+  RMSE = c(
+    rmse(shoot_actual, mean_baseline),
+    rmse(shoot_actual, previous_baseline),
+    rmse(shoot_actual, shoot_pred)
+  ),
+
+  MAE = c(
+    mae(shoot_actual, mean_baseline),
+    mae(shoot_actual, previous_baseline),
+    mae(shoot_actual, shoot_pred)
+  ),
+
+  Test_R2 = c(
+    test_r2(shoot_actual, mean_baseline),
+    test_r2(shoot_actual, previous_baseline),
+    test_r2(shoot_actual, shoot_pred)
+  )
+)
+
+kable(shoot_performance, digits = 4)
+
+
+# Percentage improvement over mean baseline
+
+100 * (
+  rmse(shoot_actual, mean_baseline) -
+    rmse(shoot_actual, shoot_pred)
+) / rmse(shoot_actual, mean_baseline)
+
+
+# Percentage improvement over previous volume baseline
+
+100 * (
+  rmse(shoot_actual, previous_baseline) -
+    rmse(shoot_actual, shoot_pred)
+) / rmse(shoot_actual, previous_baseline)
+
+
+# ==========================================================
+# 13. PREDICTIVE PERFORMANCE VISUALIZATIONS
+# ==========================================================
+
+# Compare RMSE and MAE
+
+shoot_performance %>%
+  select(Model, RMSE, MAE) %>%
+  pivot_longer(
+    cols = c(RMSE, MAE),
+    names_to = "Metric",
+    values_to = "Error"
+  ) %>%
+  ggplot(
+    aes(x = Metric, y = Error, fill = Model)
+  ) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Mean Baseline" = comparison_color,
+      "Previous 3PA Baseline" = accent_color,
+      "Linear Regression" = primary_color
+    )
+  ) +
+  labs(
+    title = "Predictive Performance Comparison",
+    x = NULL,
+    y = "Prediction Error (Attempts per Game)",
+    fill = NULL
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+
+# Actual vs predicted
+
+shoot_results <- shoot_test %>%
+  mutate(
+    predicted_3pa = shoot_pred,
+    prediction_error =
+      second_half_3pa - predicted_3pa
+  )
+
+ggplot(
+  shoot_results,
+  aes(x = second_half_3pa, y = predicted_3pa)
+) +
+  geom_point(
+    color = secondary_color,
+    size = 3,
+    alpha = 0.75
+  ) +
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    color = accent_color,
+    linetype = "dashed"
+  ) +
+  coord_equal() +
+  labs(
+    title = "Actual vs. Predicted Three-Point Volume",
+    x = "Actual Second-Half 3PA per Game",
+    y = "Predicted Second-Half 3PA per Game"
+  ) +
+  theme_minimal()
+
+
+# ==========================================================
+# 14. COEFFICIENT TABLE
+# ==========================================================
+
+coef_table <- as.data.frame(
+  summary(shoot_final)$coefficients
+) %>%
+  rownames_to_column("Predictor")
+
+colnames(coef_table) <- c(
+  "Predictor",
+  "Estimate",
+  "Standard_Error",
+  "t_Statistic",
+  "P_Value"
+)
+
+kable(coef_table, digits = 4)
+
+
+# ==========================================================
+# 15. PREPARE INTERACTIVE PLAYER HEADSHOT DATA
+# ==========================================================
+
+shoot_player_predictions <- shoot_results %>%
+  select(
+    athlete_id,
+    player_name,
+    position,
+    headshot,
+    first_half_3pa,
+    first_half_2pa,
+    first_half_3pct,
+    first_half_2pct,
+    first_half_mpg,
+    second_half_3pa,
+    predicted_3pa,
+    prediction_error
+  ) %>%
+  arrange(player_name)
+
+shoot_player_predictions %>%
+  select(
+    player_name,
+    position,
+    first_half_3pa,
+    second_half_3pa,
+    predicted_3pa,
+    prediction_error
+  ) %>%
+  kable(digits = 2)
+
+
+# Check availability of player headshots
+
+sum(
+  is.na(shoot_player_predictions$headshot) |
+    shoot_player_predictions$headshot == ""
+)
+# Robust coefficient inference
+library(sandwich)
+
+coeftest(
+  shoot_final,
+  vcov. = vcovHC(shoot_final, type = "HC3")
+)
+
+# Cross-validation results
+kable(cv_summary, digits = 4)
+
+# Exact test performance
+kable(shoot_performance, digits = 4)
+
+```
+
+
+```{r}
+
+shooting_extra <- first_half %>%
+  group_by(athlete_id) %>%
+  arrange(game_date, game_id, .by_group = TRUE) %>%
+  summarise(
+    recent_3pa = mean(
+      tail(three_point_field_goals_attempted, 5)
+    ),
+
+    recent_mpg = mean(tail(minutes, 5)),
+
+    trend_3pa = mean(
+      tail(three_point_field_goals_attempted, 5)
+    ) - mean(three_point_field_goals_attempted),
+
+    trend_mpg = mean(tail(minutes, 5)) -
+      mean(minutes),
+
+    starter_pct = mean(
+      tolower(as.character(starter)) == "true"
+    ),
+
+    three_point_share = 
+      sum(three_point_field_goals_attempted) /
+      sum(field_goals_attempted),
+
+    .groups = "drop"
+  )
+
+shoot_train_new <- shoot_train %>%
+  left_join(shooting_extra, by = "athlete_id") %>%
+  mutate(
+    change_3pa = second_half_3pa - first_half_3pa
+  )
+# Model 1: Recent shooting tendencies
+
+exp1 <- lm(
+  second_half_3pa ~ first_half_3pa +
+    first_half_3pct + trend_3pa,
+  data = shoot_train_new
+)
+
+# Model 2: Changes in playing time
+
+exp2 <- lm(
+  second_half_3pa ~ first_half_3pa +
+    first_half_3pct + trend_3pa + trend_mpg,
+  data = shoot_train_new
+)
+
+# Model 3: Offensive role
+
+exp3 <- lm(
+  second_half_3pa ~ first_half_3pa +
+    first_half_3pct + trend_3pa + trend_mpg +
+    starter_pct + three_point_share,
+  data = shoot_train_new
+)
+
+# Model 4: Predict changes from previous volume
+
+exp4 <- lm(
+  change_3pa ~ trend_3pa + trend_mpg +
+    first_half_3pct + starter_pct,
+  data = shoot_train_new
+)
+experimental_models <- list(
+  "Recent Shooting" = exp1,
+  "Playing Time Trends" = exp2,
+  "Offensive Role" = exp3,
+  "Predict Change" = exp4
+)
+
+experimental_comparison <- imap_dfr(
+  experimental_models,
+  function(model, name) {
+    data.frame(
+      Model = name,
+      AIC = AIC(model),
+      R2 = summary(model)$r.squared,
+      Adjusted_R2 = summary(model)$adj.r.squared
+    )
+  }
+)
+
+kable(experimental_comparison, digits = 4)
+# Model 1: Original model + position
+
+pos1 <- lm(
+  second_half_3pa ~ first_half_3pa +
+    first_half_3pct + position,
+  data = shoot_train
+)
+
+# Model 2: Shooting volume interacts with position
+
+pos2 <- lm(
+  second_half_3pa ~ first_half_3pa * position +
+    first_half_3pct,
+  data = shoot_train
+)
+
+# Model 3: Shooting efficiency interacts with position
+
+pos3 <- lm(
+  second_half_3pa ~ first_half_3pa +
+    first_half_3pct * position,
+  data = shoot_train
+)
+
+
+position_models <- list(
+  "Original Model" = shoot_final,
+  "Position" = pos1,
+  "Volume Interaction" = pos2,
+  "Efficiency Interaction" = pos3
+)
+
+position_comparison <- imap_dfr(
+  position_models,
+  function(model, name) {
+    data.frame(
+      Model = name,
+      AIC = AIC(model),
+      R2 = summary(model)$r.squared,
+      Adjusted_R2 = summary(model)$adj.r.squared
+    )
+  }
+)
+
+kable(position_comparison, digits = 4)
+```
