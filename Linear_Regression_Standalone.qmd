@@ -1,0 +1,1047 @@
+---
+title: "WNBA Performance Analytics"
+author: "Nathaniel Mertz"
+format:
+  dashboard:
+    theme: cosmo
+    orientation: rows
+    scrolling: true
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+include-in-header:
+  text: |
+    <style>
+      body {
+        background: #E9E5DB;
+        color: #303D35;
+        font-size: 21px;
+      }
+      #quarto-dashboard-header .navbar {
+        background: #293E34;
+        padding: 12px 16px;
+      }
+      .navbar-title-text a {
+        color: #FFFDF7;
+        font-size: 28px;
+        font-weight: bold;
+      }
+      .navbar-author {
+        color: #E2DED2;
+        font-size: 16px;
+      }
+      .navbar .nav-link {
+        color: #FFFDF7 !important;
+        font-size: 18px;
+      }
+      .navbar .nav-link.active {
+        background: #526956;
+      }
+      .card {
+        background: #FFFDF7;
+        border: 1px solid #D5D7CD;
+        border-radius: 6px;
+      }
+      .card-header {
+        background: #DFE6DA;
+        color: #293E34;
+        font-size: 24px;
+        font-weight: bold;
+      }
+      .card-body {
+        padding: 12px 16px;
+        font-size: 21px;
+        line-height: 1.4;
+      }
+      .section-header {
+        background: #526956 !important;
+        color: #FFFDF7;
+        border: 0;
+        font-size: 32px;
+        font-weight: bold;
+        text-align: center;
+      }
+      .section-header .card-body,
+      .metric .card-body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+      }
+      .section-header .card-body {
+        font-size: 32px;
+      }
+      .metric strong {
+        font-size: 65px;
+        font-weight: 700;
+        color: #293E34;
+      }
+      table {
+        font-size: 19px;
+        width: 100%;
+      }
+      .card-body > * {
+        flex-shrink: 0;
+      }
+      .card-body table th,
+      .card-body table td {
+        white-space: normal;
+      }
+      .card-body mjx-container[display="true"] {
+        font-size: 90% !important;
+      }
+    </style>
+---
+
+```{r}
+#| label: rq3-setup
+#| include: false
+
+library(tidyverse)
+library(here)
+library(knitr)
+library(car)
+library(lmtest)
+library(sandwich)
+library(caret)
+library(htmltools)
+library(jsonlite)
+library(base64enc)
+
+primary_color <- "#293E34"
+secondary_color <- "#526956"
+accent_color <- "#B65F43"
+comparison_color <- "#C1A16B"
+widget_color <- "#FFFDF7"
+
+dashboard_theme <- theme_minimal(base_size = 17) +
+  theme(
+    text = element_text(color = primary_color),
+    axis.text = element_text(color = primary_color),
+    plot.background = element_rect(
+      fill = widget_color, color = NA
+    ),
+    panel.grid.major = element_line(color = "#DFE2DA"),
+    panel.grid.minor = element_blank(),
+    legend.position = "bottom"
+  )
+
+theme_set(dashboard_theme)
+
+# Data preparation
+
+rq3_raw <- read.csv(
+  here("data", "processed",
+       "player_box_2026_cleaned_V1.csv")
+)
+
+rq3_data <- rq3_raw %>%
+  filter(
+    did_not_play == "false",
+    game_id != 401857320,
+    season_type %in% c("Regular", "2")
+  ) %>%
+  mutate(
+    game_date = as.Date(game_date),
+    two_point_attempts =
+      field_goals_attempted -
+      three_point_field_goals_attempted,
+    two_point_made =
+      field_goals_made -
+      three_point_field_goals_made
+  ) %>%
+  drop_na(
+    minutes,
+    two_point_attempts,
+    two_point_made,
+    three_point_field_goals_attempted,
+    three_point_field_goals_made
+  )
+
+rq3_dates <- sort(unique(rq3_data$game_date))
+
+rq3_midpoint <- rq3_dates[
+  floor(length(rq3_dates) / 2)
+]
+
+rq3_first <- rq3_data %>%
+  filter(game_date <= rq3_midpoint) %>%
+  arrange(game_date) %>%
+  group_by(athlete_id) %>%
+  summarise(
+    player_name = first(athlete_display_name),
+    position = first(athlete_position_name),
+    headshot = first(athlete_headshot_href),
+    first_half_games = n(),
+    first_half_mpg = mean(minutes),
+    first_half_3pa =
+      mean(three_point_field_goals_attempted),
+    first_half_2pa = mean(two_point_attempts),
+    total_3pa = sum(three_point_field_goals_attempted),
+    total_2pa = sum(two_point_attempts),
+    first_half_3pct = if_else(
+      total_3pa > 0,
+      sum(three_point_field_goals_made) / total_3pa,
+      NA_real_
+    ),
+    first_half_2pct = if_else(
+      total_2pa > 0,
+      sum(two_point_made) / total_2pa,
+      NA_real_
+    ),
+    .groups = "drop"
+  )
+
+rq3_second <- rq3_data %>%
+  filter(game_date > rq3_midpoint) %>%
+  group_by(athlete_id) %>%
+  summarise(
+    second_half_games = n(),
+    second_half_3pa =
+      mean(three_point_field_goals_attempted),
+    .groups = "drop"
+  )
+
+rq3_final_data <- rq3_first %>%
+  inner_join(rq3_second, by = "athlete_id") %>%
+  filter(
+    first_half_games >= 5,
+    second_half_games >= 5
+  ) %>%
+  mutate(position = factor(position)) %>%
+  drop_na(
+    first_half_3pa,
+    first_half_2pa,
+    first_half_3pct,
+    first_half_2pct,
+    first_half_mpg,
+    second_half_3pa,
+    position
+  )
+
+# Training and testing split
+
+set.seed(4654)
+
+rq3_index <- sample(
+  seq_len(nrow(rq3_final_data)),
+  size = floor(0.8 * nrow(rq3_final_data))
+)
+
+rq3_train <- rq3_final_data[rq3_index, ]
+rq3_test <- rq3_final_data[-rq3_index, ]
+
+# Models
+
+rq3_full <- lm(
+  second_half_3pa ~ first_half_3pa +
+    first_half_2pa + first_half_3pct +
+    first_half_2pct + first_half_mpg +
+    position,
+  data = rq3_train
+)
+
+rq3_simple <- lm(
+  second_half_3pa ~ first_half_3pa,
+  data = rq3_train
+)
+
+rq3_model <- step(
+  rq3_full,
+  direction = "backward",
+  trace = 0
+)
+
+rq3_models <- list(
+  "Simple" = rq3_simple,
+  "Full" = rq3_full,
+  "Reduced" = rq3_model
+)
+
+rq3_comparison <- imap_dfr(
+  rq3_models,
+  function(m, name) {
+    data.frame(
+      Model = name,
+      AIC = AIC(m),
+      R2 = summary(m)$r.squared,
+      Adjusted_R2 = summary(m)$adj.r.squared
+    )
+  }
+)
+
+# Robust coefficient estimates
+
+rq3_coefs <- as.data.frame(
+  unclass(
+    coeftest(
+      rq3_model,
+      vcov. = vcovHC(rq3_model, type = "HC3")
+    )
+  )
+) %>%
+  rownames_to_column("Predictor")
+
+colnames(rq3_coefs) <- c(
+  "Predictor", "Estimate", "Robust SE",
+  "t", "P-value"
+)
+
+# Cross-validation
+
+set.seed(4654)
+
+rq3_folds <- createFolds(
+  rq3_train$second_half_3pa,
+  k = 5
+)
+
+rq3_rmse <- function(a, p) {
+  sqrt(mean((a - p)^2))
+}
+
+rq3_cv <- map_dfr(
+  seq_along(rq3_folds),
+  function(i) {
+
+    tr <- rq3_train[-rq3_folds[[i]], ]
+    va <- rq3_train[rq3_folds[[i]], ]
+
+    simple <- lm(formula(rq3_simple), data = tr)
+    full <- lm(formula(rq3_full), data = tr)
+    reduced <- step(full, direction = "backward", trace = 0)
+
+    a <- va$second_half_3pa
+
+    data.frame(
+      Model = c(
+        "Mean baseline",
+        "Previous 3PA",
+        "Simple",
+        "Full",
+        "Reduced"
+      ),
+      RMSE = c(
+        rq3_rmse(a, mean(tr$second_half_3pa)),
+        rq3_rmse(a, va$first_half_3pa),
+        rq3_rmse(a, predict(simple, va)),
+        rq3_rmse(a, predict(full, va)),
+        rq3_rmse(a, predict(reduced, va))
+      )
+    )
+  }
+) %>%
+  group_by(Model) %>%
+  summarise(
+    CV_RMSE = mean(RMSE),
+    .groups = "drop"
+  )
+
+# Test predictions
+
+rq3_actual <- rq3_test$second_half_3pa
+rq3_pred <- predict(rq3_model, rq3_test)
+
+rq3_mean <- rep(
+  mean(rq3_train$second_half_3pa),
+  nrow(rq3_test)
+)
+
+rq3_previous <- rq3_test$first_half_3pa
+
+rq3_mae <- function(a, p) {
+  mean(abs(a - p))
+}
+
+rq3_r2 <- function(a, p) {
+  1 - sum((a - p)^2) /
+    sum((a - mean(a))^2)
+}
+
+rq3_predictions <- list(
+  "Mean baseline" = rq3_mean,
+  "Previous 3PA" = rq3_previous,
+  "Linear regression" = rq3_pred
+)
+
+rq3_performance <- imap_dfr(
+  rq3_predictions,
+  function(p, name) {
+    data.frame(
+      Model = name,
+      RMSE = rq3_rmse(rq3_actual, p),
+      MAE = rq3_mae(rq3_actual, p),
+      Test_R2 = rq3_r2(rq3_actual, p)
+    )
+  }
+)
+
+rq3_improvement <- 100 * (
+  1 - rq3_rmse(rq3_actual, rq3_pred) /
+    rq3_rmse(rq3_actual, rq3_mean)
+)
+
+rq3_players <- rq3_test %>%
+  mutate(
+    predicted_3pa = rq3_pred,
+    prediction_error =
+      second_half_3pa - predicted_3pa
+  ) %>%
+  arrange(player_name)
+
+rq3_pct <- function(x) {
+  sprintf("%.1f%%", 100 * x)
+}
+```
+
+# Linear Regression {#rq3}
+
+## Row {height="240px"}
+
+::: {.card}
+
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 32px; text-align: center; padding: 22px; border-radius: 5px;"}
+
+**Can a WNBA player's first-half shooting tendencies and performance predict their three-point shooting volume during the second half of the season?**
+
+:::
+
+:::
+
+## Row {height="220px"}
+
+::: {.card title="Motivation"}
+
+Understanding future shooting volume can help coaches and scouts evaluate offensive roles, prepare defensive strategies, and determine whether shooting efficiency influences future shot opportunities.
+
+:::
+
+## Row {height="180px"}
+
+::: {.card .metric title="Players"}
+
+**`r nrow(rq3_final_data)`**
+
+:::
+
+::: {.card .metric title="Training R²"}
+
+**`r rq3_pct(summary(rq3_model)$r.squared)`**
+
+:::
+
+::: {.card .metric title="Testing R²"}
+
+**`r rq3_pct(rq3_r2(rq3_actual, rq3_pred))`**
+
+:::
+
+::: {.card .metric title="RMSE Reduction"}
+
+**`r sprintf("%.1f%%", rq3_improvement)`**
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+01 — DATA PREPARATION
+
+:::
+
+## Row {height="460px"}
+
+::: {.card title="Preparing the Data"}
+
+- 2026 regular-season WNBA box scores.
+- Season divided at July 7.
+- Minimum five appearances in each half.
+- Players without defined first-half shooting percentages were excluded.
+- One observation per player.
+
+**Training:** `r nrow(rq3_train)` players
+
+**Testing:** `r nrow(rq3_test)` players
+
+:::
+
+::: {.card title="Variables"}
+
+| Variable | Description |
+|---|---|
+| Second-half 3PA | Response variable |
+| First-half 3PA | Three-point attempts per game |
+| First-half 2PA | Two-point attempts per game |
+| First-half 3PT% | Three-point efficiency |
+| First-half 2PT% | Two-point efficiency |
+| First-half MPG | Minutes per game |
+| Position | Center, Forward, Guard |
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+02 — EXPLORATORY ANALYSIS
+
+:::
+
+## Row {height="560px"}
+
+```{r}
+#| title: First-Half vs. Second-Half Shooting Vol
+#| fig-width: 7
+#| fig-height: 4.5
+
+ggplot(
+  rq3_train,
+  aes(first_half_3pa, second_half_3pa)
+) +
+  geom_point(
+    color = secondary_color,
+    size = 2.8,
+    alpha = 0.7
+  ) +
+  geom_smooth(
+    method = "lm",
+    color = accent_color
+  ) +
+  labs(
+    x = "First-Half 3PA per Game",
+    y = "Second-Half 3PA per Game"
+  )
+```
+
+```{r}
+#| title: Predictor Correlations with Response
+#| fig-width: 7
+#| fig-height: 4.5
+
+rq3_cor <- rq3_train %>%
+  select(
+    second_half_3pa,
+    first_half_3pa,
+    first_half_2pa,
+    first_half_3pct,
+    first_half_2pct,
+    first_half_mpg
+  ) %>%
+  cor()
+
+data.frame(
+  Predictor = c(
+    "First-Half 3PA",
+    "First-Half 2PA",
+    "First-Half 3PT%",
+    "First-Half 2PT%",
+    "First-Half MPG"
+  ),
+  Correlation = unname(rq3_cor[-1, 1])
+) %>%
+  ggplot(
+    aes(
+      reorder(Predictor, Correlation),
+      Correlation
+    )
+  ) +
+  geom_col(fill = secondary_color, width = 0.65) +
+  geom_text(
+    aes(label = sprintf("%.2f", Correlation)),
+    hjust = -0.2,
+    size = 5
+  ) +
+  coord_flip() +
+  scale_y_continuous(limits = c(-0.2, 1.15)) +
+  labs(x = NULL, y = "Correlation")
+```
+
+## Row {height="200px"}
+
+::: {.card title="Key Finding"}
+
+First-half three-point attempts have a correlation of approximately **0.93** with second-half attempts, suggesting that shooting tendencies remain relatively consistent throughout the season.
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+03 — MODEL DEVELOPMENT
+
+:::
+
+## Row {height="450px"}
+
+::: {.card title="Model Selection"}
+
+```{r}
+knitr::kable(
+  rq3_comparison,
+  digits = 4,
+  row.names = FALSE
+)
+```
+
+Backward AIC selection retained first-half three-point attempts and three-point shooting percentage.
+
+The reduced model maintains nearly all the explanatory power of the full model while having the highest adjusted R².
+
+:::
+
+::: {.card title="Cross-Validation"}
+
+```{r}
+knitr::kable(
+  arrange(rq3_cv, CV_RMSE),
+  digits = 4
+)
+```
+
+Five-fold cross-validation shows that adding more predictors does not necessarily improve prediction accuracy. The previous-volume baseline performs best.
+
+:::
+
+## Row {height="500px"}
+
+::: {.card title="Final Multiple Linear Regression"}
+
+$$
+\begin{aligned}
+\widehat{3PA}_{second} &= -0.1093 \\
+&\quad + 0.9759(3PA_{first}) \\
+&\quad + 0.8714(3PT\%_{first})
+\end{aligned}
+$$
+
+```{r}
+rq3_display_coefs <- rq3_coefs %>%
+  mutate(
+    Predictor = c(
+      "Intercept",
+      "First-Half 3PA",
+      "First-Half 3PT%"
+    ),
+    `P-value` = format.pval(
+      `P-value`,
+      digits = 3,
+      eps = 0.0001
+    )
+  ) %>%
+  select(Predictor, Estimate, `Robust SE`, `P-value`)
+
+knitr::kable(rq3_display_coefs, digits = 4)
+```
+
+ Both predictors have VIFs of approximately 1.03.
+
+:::
+
+::: {.card title="Interpreting the Model"}
+
+**Previous Shooting Volume**
+
+One additional first-half three-point attempt per game is associated with approximately **0.976 additional attempts** per game during the second half.
+
+**Shooting Efficiency**
+
+A 10-percentage-point increase in first-half three-point percentage is associated with approximately **0.087 additional attempts** per game.
+
+The efficiency association is small and its statistical significance should be interpreted cautiously after model selection.
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+04 — PREDICTIVE PERFORMANCE
+
+:::
+
+## Row {height="580px"}
+
+```{r}
+#| title: Test Performance Comparison
+#| fig-width: 7
+#| fig-height: 4.5
+
+rq3_performance %>%
+  select(Model, RMSE, MAE) %>%
+  pivot_longer(
+    cols = c(RMSE, MAE),
+    names_to = "Metric",
+    values_to = "Error"
+  ) %>%
+  ggplot(aes(Metric, Error, fill = Model)) +
+  geom_col(
+    position = position_dodge(0.8),
+    width = 0.7
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Mean baseline" = comparison_color,
+      "Previous 3PA" = accent_color,
+      "Linear regression" = primary_color
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Error (Attempts per Game)",
+    fill = NULL
+  )
+```
+
+```{r}
+#| title: Actual vs. Predicted Shooting Volume
+#| fig-width: 6
+#| fig-height: 4.5
+
+ggplot(
+  rq3_players,
+  aes(second_half_3pa, predicted_3pa)
+) +
+  geom_point(
+    color = secondary_color,
+    size = 3,
+    alpha = 0.75
+  ) +
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    color = accent_color,
+    linetype = "dashed"
+  ) +
+  coord_equal() +
+  labs(
+    x = "Actual 3PA per Game",
+    y = "Predicted 3PA per Game"
+  )
+```
+
+## Row {height="420px"}
+
+::: {.card title="Test Metrics"}
+
+```{r}
+knitr::kable(rq3_performance, digits = 4)
+```
+
+:::
+
+::: {.card title="What Do These Results Mean?"}
+
+The regression model reduces RMSE by **`r sprintf("%.2f%%", rq3_improvement)`** compared with the mean baseline.
+
+However, simply using first-half shooting volume produces slightly lower prediction error. Additional shooting statistics provide limited predictive improvement.
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+05 — INTERACTIVE PLAYER EXPLORER
+
+:::
+
+## Row {height="780px"}
+
+::: {.card title="Explore Individual Player Predictions"}
+
+```{r}
+#| label: rq3-player-explorer
+
+# Download and embed player images so that
+# the rendered dashboard can work offline.
+
+rq3_image_dir <- here("data", "headshots")
+
+dir.create(
+  rq3_image_dir,
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+rq3_embed_image <- function(url, id) {
+
+  if (is.na(url) || url == "") {
+    return("")
+  }
+
+  path <- file.path(
+    rq3_image_dir,
+    paste0(id, ".png")
+  )
+
+  if (!file.exists(path)) {
+
+    status <- tryCatch(
+      suppressWarnings(
+        download.file(
+          url, path,
+          mode = "wb",
+          quiet = TRUE
+        )
+      ),
+      error = function(e) 1
+    )
+
+    if (!isTRUE(status == 0)) {
+      unlink(path)
+      return("")
+    }
+  }
+
+  tryCatch(
+    base64enc::dataURI(
+      file = path,
+      mime = "image/png"
+    ),
+    error = function(e) ""
+  )
+}
+
+rq3_player_json <- rq3_players %>%
+  mutate(
+    image = map2_chr(
+      headshot,
+      athlete_id,
+      rq3_embed_image
+    )
+  ) %>%
+  transmute(
+    name = player_name,
+    position = as.character(position),
+    image = image,
+    first3 = first_half_3pa,
+    first2 = first_half_2pa,
+    percentage = first_half_3pct * 100,
+    actual = second_half_3pa,
+    predicted = predicted_3pa
+  ) %>%
+  jsonlite::toJSON(
+    dataframe = "rows",
+    auto_unbox = TRUE,
+    digits = 4
+  )
+
+htmltools::tagList(
+
+  tags$div(
+    style = "max-width:1100px; margin:auto;",
+
+    tags$label(
+      "Select a test-set player:",
+      style = "font-weight:bold;"
+    ),
+
+    tags$select(
+      id = "rq3-player-select",
+      style = paste(
+        "width:100%; padding:10px;",
+        "font-size:20px; margin-bottom:20px;",
+        "border:1px solid #526956;",
+        "border-radius:5px;"
+      )
+    ),
+
+    tags$div(
+     style = paste(
+  "display:grid;",
+  "grid-template-columns: 220px minmax(0, 1fr);",
+  "align-items:center;",
+  "gap:30px;",
+  "width:100%;",
+  "min-height:240px;"
+),
+
+      tags$img(
+        id = "rq3-player-image",
+        alt = "Player headshot",
+        style = paste(
+          "width:190px; height:180px;",
+          "object-fit:contain;"
+        )
+      ),
+
+      tags$div(
+        style = "flex:1; min-width:250px;",
+
+        tags$h2(
+          id = "rq3-player-name",
+          style = "color:#293E34;"
+        ),
+
+        tags$p(id = "rq3-player-position"),
+
+        tags$div(
+          "Predicted Second-Half 3PA",
+          style = "font-size:20px;"
+        ),
+
+        tags$div(
+          id = "rq3-player-predicted",
+          style = paste(
+            "font-size:55px;",
+            "font-weight:bold;",
+            "color:#293E34;"
+          )
+        ),
+
+        tags$p(id = "rq3-player-actual"),
+        tags$p(id = "rq3-player-stats")
+      )
+    ),
+
+    tags$div(
+  id = "rq3-player-bars",
+  style = paste(
+    "margin-top:25px;",
+    "width:100%;",
+    "clear:both;",
+    "min-height:180px;"
+  )
+)
+  ),
+
+  tags$script(
+    HTML(
+      paste0(
+        "(function() {
+
+          const players = ", rq3_player_json, ";
+
+          const select = document.getElementById(
+            'rq3-player-select'
+          );
+
+          players.forEach((p, i) => {
+            const option = document.createElement('option');
+            option.value = i;
+            option.textContent = p.name;
+            select.appendChild(option);
+          });
+
+          function update() {
+
+            const p = players[Number(select.value)];
+
+            document.getElementById(
+              'rq3-player-name'
+            ).textContent = p.name;
+
+            document.getElementById(
+              'rq3-player-position'
+            ).textContent = p.position;
+
+            const img = document.getElementById(
+              'rq3-player-image'
+            );
+
+            img.style.display = p.image ? 'block' : 'none';
+            img.src = p.image;
+
+            document.getElementById(
+              'rq3-player-predicted'
+            ).textContent = p.predicted.toFixed(2);
+
+            document.getElementById(
+              'rq3-player-actual'
+            ).textContent =
+              'Actual second-half 3PA: ' +
+              p.actual.toFixed(2);
+
+            document.getElementById(
+              'rq3-player-stats'
+            ).textContent =
+              'First-half 2PA: ' +
+              p.first2.toFixed(2) +
+              ' | First-half 3PT%: ' +
+              p.percentage.toFixed(1) + '%';
+
+            const values = [
+              ['First-Half 3PA', p.first3, '#C1A16B'],
+              ['Predicted 3PA', p.predicted, '#526956'],
+              ['Actual 3PA', p.actual, '#293E34']
+            ];
+
+            const maxValue = Math.max(
+              10, p.first3, p.predicted, p.actual
+            );
+
+            const bars = document.getElementById(
+              'rq3-player-bars'
+            );
+
+            bars.innerHTML = '';
+
+            values.forEach(v => {
+
+              const label = document.createElement('div');
+              label.textContent =
+                v[0] + ': ' + v[1].toFixed(2);
+
+              const track = document.createElement('div');
+              track.style.cssText =
+                'background:#E0E6DA;height:18px;' +
+                'border-radius:4px;margin-bottom:8px;';
+
+              const bar = document.createElement('div');
+              bar.style.cssText =
+                'height:100%;border-radius:4px;' +
+                'background:' + v[2] + ';width:' +
+                Math.max(0, v[1] / maxValue * 100) + '%;';
+
+              track.appendChild(bar);
+              bars.appendChild(label);
+              bars.appendChild(track);
+            });
+          }
+
+          select.addEventListener('change', update);
+
+          if (players.length > 0) update();
+
+        })();"
+      )
+    )
+  )
+)
+```
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+06 — DISCUSSION & LIMITATIONS
+
+:::
+
+## Row {height="250px"}
+
+::: {.card title="Main Findings"}
+
+- Three-point shooting volume remains relatively consistent throughout the season.
+- Shooting efficiency has a small positive association with future attempts.
+- Additional predictors do not improve accuracy over the previous-volume baseline.
+
+**Stakeholder Impact:** Coaches and scouts can use previous shooting tendencies as a simple and effective starting point for evaluating future offensive roles.
+
+:::
+
+::: {.card title="Limitations"}
+
+- Only one WNBA season was analyzed.
+- The testing set contains 32 players.
+- Players with limited appearances or undefined shooting percentages were excluded.
+- Injuries, trades, and coaching decisions are not captured.
+- The model shows associations rather than causal relationships.
+
+:::

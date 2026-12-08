@@ -375,7 +375,7 @@ Logistic regression estimates the probability of a binary outcome. We fit the mo
 
 $$\log\left(\frac{p}{1-p}\right)=\beta_0+\beta_1 PTS_5+\beta_2 REB_5+\beta_3 AST_5+\beta_4 TOV_5+\text{position effects}$$
 
-Here, each statistic is an average from the previous five appearances. Earlier observed games can update predictors for subsequent games.
+
 :::
 
 ::: {.card title="Chronological Data Split"}
@@ -486,8 +486,7 @@ rq6_metrics %>% filter(Metric %in% c("Accuracy","Balanced accuracy","Sensitivity
 #| label: rq6-performance-table
 knitr::kable(rq6_metrics,digits=4)
 ```
-The majority-class baseline predicts no double-double for every appearance. Balanced accuracy gives equal weight to sensitivity and specificity, making it more informative here than accuracy alone.
-
+The majority-class baseline predicts no double-double for every appearance. Balanced accuracy gives equal weight to sensitivity and specificity, making it more informative.
 :::
 
 ## Row {height="100px"}
@@ -499,7 +498,7 @@ The majority-class baseline predicts no double-double for every appearance. Bala
 ::: {.card title="What Did We Find?" width="57%"}
 The model identified **`r rq6_tp` of `r rq6_tp+rq6_fn` actual double-doubles** and achieved balanced accuracy of **`r rq6_pct(rq6_ba)`**, compared with 50% for the baseline. Its AUC of **`r sprintf("%.4f",rq6_auc)`** indicates strong discrimination.
 
-Coaches and sports analysts could use these predictions to shortlist players with double-double potential. However, the model's low precision means positive predictions should be treated as candidates, not guarantees.
+Coaches and sports analysts could use these predictions to note players with double-double potential. However, the model's low precision means positive predictions should be treated as candidates, not guarantees.
 :::
 ::: {.card title="Limitations"}
 - Only one season of data was used.
