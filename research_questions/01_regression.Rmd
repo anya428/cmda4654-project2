@@ -1,0 +1,531 @@
+```{r, libraries}
+library(GGally)
+library(knitr)
+```
+
+
+# Question: 
+
+Which usage and workload cutoffs does a regression tree identify when predicting player-game **effective field-goal percentage** without using points, and how much does a random forest reduce prediction error on held-out games?
+
+**response (feature engineered)**:
+
+eFG% is effective field-goal percentage. It adjusts regular FG% for the extra point a three-pointer is worth. Since total field goals made already includes threes, the formula adds half a make for each made three: (field goals made + 0.5 × threes made) / field goal attempts. For example, if we make one two and one three on four shots, our FG% is 50% and our eFG% is 62.5%. Free throws are excluded.
+
+**What possible non-point features could I use to define player game eFG% ?**
+
+- minutes 
+
+- season type
+
+- home_away
+
+- field  goals attempted
+
+- three point field goals attempted
+
+- free throws attempted
+
+- offensive rebounds
+
+- defensive rebounds
+
+- rebounds (offensive + defensive rebounds)
+
+- assists
+
+- steals
+
+- blocks
+
+- turnovers
+
+- fouls
+
+# Pre-Data Cleaning for Question/Population trying to Model
+
+**Data:** Need to use player box-score data with one row per player per game since response is player-game eFG%.
+
+```{r, load-data}
+wnba_2026_clean <- read.csv("../data/processed/player_box_2026_cleaned_V1.csv")
+```
+
+add eFG%:
+
+```{r, add-eFG}
+wnba_2026_clean <- wnba_2026_clean %>%
+  mutate(
+    efg_pct = if_else(
+      field_goals_attempted > 0,
+      (field_goals_made + 0.5 * three_point_field_goals_made) /
+      field_goals_attempted,
+      NA_real_)
+  )
+```
+
+how many eFG% NA beause they did not attempt any field goals?
+
+```{r, check-prop-NA-eFG}
+wnba_2026_clean %>%
+  summarise(
+    missing_efg = sum(is.na(efg_pct)),
+    defined_efg = sum(!is.na(efg_pct)),
+    pct_missing = round(100 * mean(is.na(efg_pct)), 1)
+  )
+```
+I will remove the missing_eFG. Meaning this model will only model the population of players who actually attempted a two or three pointer.
+
+checking for missing attempts or makes:
+```{r}
+wnba_2026_clean %>%
+  filter(is.na(efg_pct)) %>%
+  count(
+    zero_attempts = field_goals_attempted == 0,
+    missing_makes = is.na(field_goals_made) |
+      is.na(three_point_field_goals_made)
+  )
+
+```
+Good - accounts for all 2,009 missing eFG
+
+are the 472 0's in attempts also have 0's in in makes?
+```{r}
+wnba_2026_clean %>%
+  filter(field_goals_attempted == 0) %>%
+  count(field_goals_made, three_point_field_goals_made)
+
+```
+
+good! - everything is consistent.
+
+now removing missing eFG:
+
+```{r, remove-missing-eFG}
+wnba_player_model <- wnba_2026_clean %>%
+  filter(!is.na(efg_pct))
+```
+
+I excluded 2,009 player-game observations (23.4%) with undefined eFG%. Of these, 472 had zero recorded field-goal attempts and 1,537 had missing attempt and shooting-make data. The regression analysis used the remaining 6,584 observations with a calculable eFG%.
+
+# EDA
+
+potential: minutes,  season type, home_away, field goals attempted, 
+three point field goals attempted, free throws attempted, offensive rebounds,
+defensive rebounds, rebounds (offensive + defensive rebounds), assists, steals,
+blocks, turnovers, fouls
+
+```{r, investigate}
+wnba_player_eda <- wnba_player_model %>%
+  mutate(
+    three_point_share = three_point_field_goals_attempted /
+      field_goals_attempted
+  )
+
+wnba_player_eda %>%
+  transmute(
+    efg_pct,
+    `Minutes` = cut(minutes, c(0, 10, 20, 30, Inf),
+                    labels = c("0–10", ">10–20", ">20–30", ">30"),
+                    include.lowest = TRUE),
+    `Field-goal attempts` = cut(field_goals_attempted, c(0, 3, 7, 12, Inf),
+                                labels = c("1–3", "4–7", "8–12", "13+")),
+    `Three-point attempt share` = cut(three_point_share, c(-Inf, 0, .25, .5, Inf),
+                                      labels = c("0%", ">0–25%", ">25–50%", ">50%")),
+    `Free-throw attempts` = cut(free_throws_attempted, c(-Inf, 0, 2, 5, Inf),
+                                labels = c("0", "1–2", "3–5", "6+"))
+  ) %>%
+  pivot_longer(-efg_pct, names_to = "stat", values_to = "range") %>%
+  filter(!is.na(range)) %>%
+  ggplot(aes(range, efg_pct)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6) +
+  facet_wrap(~ stat, scales = "free_x", ncol = 2) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(x = NULL, y = "Player-game eFG%") +
+  theme_minimal()
+```
+
+```{r}
+activity_vars <- c(
+  "offensive_rebounds", "defensive_rebounds", "assists",
+  "steals", "blocks", "turnovers", "fouls"
+)
+
+wnba_player_eda %>%
+  select(efg_pct, all_of(activity_vars)) %>%
+  pivot_longer(-efg_pct, names_to = "stat", values_to = "count") %>%
+  filter(!is.na(count)) %>%
+  mutate(
+    stat = factor(
+      stat,
+      levels = activity_vars,
+      labels = c(
+        "Off. rebounds", "Def. rebounds", "Assists",
+        "Steals", "Blocks", "Turnovers", "Fouls"
+      )
+    ),
+    group = case_when(
+      count == 0 ~ "0",
+      count == 1 ~ "1",
+      stat == "Blocks" ~ "2+",
+      count == 2 ~ "2",
+      TRUE ~ "3+"
+    ),
+    group = factor(group, levels = c("0", "1", "2", "2+", "3+"))
+  ) %>%
+  group_by(stat, group) %>%
+  mutate(label = paste0(group, "\n(n = ", n(), ")")) %>%
+  ungroup() %>%
+  arrange(group) %>%
+  mutate(label = factor(label, levels = unique(label))) %>%
+  ggplot(aes(label, efg_pct)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6) +
+  facet_wrap(~ stat, scales = "free_x", ncol = 3) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(x = "Stat count per game", y = "Player-game eFG%") +
+  theme_minimal()
+
+```
+
+```{r}
+ggpairs(
+  data = wnba_player_eda,
+  columns = c(
+    "efg_pct", "minutes", "field_goals_attempted",
+    "three_point_share", "free_throws_attempted"
+  ),
+  columnLabels = c(
+    "eFG%", "Minutes", "FG attempts", "3PT attempt share", "FT attempts"
+  ),
+  lower = list(
+    continuous = GGally::wrap("points", alpha = 0.15, size = 0.6)
+  ),
+  title = "Player-game eFG% and workload"
+) +
+  theme_minimal(base_size = 10)
+
+
+```
+
+## Chosen Features
+
+I selected minutes, field-goal attempts, free-throw attempts, defensive rebounds, assists, turnovers, and fouls as predictors of player-game eFG%. In the exploratory boxplots, the lowest minutes and field-goal attempt groups had lower median eFG% and more variability, while median eFG% rose modestly across free-throw attempt groups. Minutes and field-goal attempts were strongly correlated (r = 0.77), so they may capture some of the same workload information. The zero-defensive-rebound group had a lower median eFG%, and the zero-count groups for defensive rebounds, assists, turnovers, and fouls had wider spreads. I used the same seven predictors in both models so I could compare their prediction errors directly.
+
+# Spliting Data
+
+```{r, split-on-game}
+
+set.seed(4654)
+
+game_ids <- unique(wnba_player_model$game_id)
+stopifnot(!anyNA(game_ids))
+
+train_game_ids <- sample(
+  game_ids,
+  size = floor(0.80 * length(game_ids))
+)
+
+wnba_player_train <- wnba_player_model %>%
+  filter(game_id %in% train_game_ids)
+
+wnba_player_test <- wnba_player_model %>%
+  filter(!(game_id %in% train_game_ids))
+
+# Verify that no game appears in both sets
+stopifnot(
+  length(intersect(wnba_player_train$game_id, wnba_player_test$game_id)) == 0
+)
+
+# Check the number of games and player rows in each set
+bind_rows(
+  wnba_player_train %>% mutate(split = "Training"),
+  wnba_player_test %>% mutate(split = "Test")
+) %>%
+  group_by(split) %>%
+  summarise(games = n_distinct(game_id), player_rows = n(), .groups = "drop")
+```
+
+I randomly split the data by game ID, assigning approximately 80% of the games to training and 20% to testing. All player observations from a given game stayed in the same set. The training set contained 283 games and 5,268 player-game observations, while the test set contained 71 games and 1,316 player-game observations. I held out the same 71 games to evaluate both the regression tree and the random forest.
+
+# Building Tree and Random forest (before pruning Tree and tuning Random Forest Parameter)
+
+I selected minutes, field-goal attempts, free-throw attempts, defensive rebounds, assists, turnovers, and fouls as predictors for effective field goal percent
+
+**notes:** 
+- the initial tree with default mindev setting did not let the tree grow. I only had one branch, so i increased mindev to .002 like in notes.
+
+```{r, build-tree-randomForest}
+
+eFG_pct_formula <- efg_pct ~ minutes + field_goals_attempted +
+                              free_throws_attempted + defensive_rebounds +
+                              assists + turnovers + fouls
+
+#Fit a single classification tree using the training data
+wnba_reg_tree <- tree(eFG_pct_formula, data = wnba_player_train,
+                      mindev = 0.002)
+
+# Fit a random forest using the same predictors and training data
+set.seed(4654)
+wnba_reg_rf <- randomForest(eFG_pct_formula, data = wnba_player_train)
+
+# Print the single tree's splits
+wnba_reg_tree  # Print the tree splits
+
+#plot tree
+plot(wnba_reg_tree, type = "uniform", lwd = 2)
+text(wnba_reg_tree, cex = 1.3)
+
+# some quick metric tests
+# Predict efg_pct for each player-team row in the same test set
+tree_reg_pred <- predict(wnba_reg_tree, newdata = wnba_player_test)
+rf_reg_pred <- predict(wnba_reg_rf, newdata = wnba_player_test)
+
+# Null model: predict the training-set mean eFG% for every test row
+null_mean <- mean(wnba_player_train$efg_pct)
+null_pred <- rep(null_mean, nrow(wnba_player_test))
+
+actual_efg <- wnba_player_test$efg_pct
+# metrics function
+reg_metrics <- function(pred) {
+  stopifnot(length(pred) == length(actual_efg))
+  error <- actual_efg - pred
+
+  c(
+    RMSE = 100 * sqrt(mean(error^2)),
+    MAE  = 100 * mean(abs(error))
+  )
+}
+
+reg_results <- rbind(
+  "Training-mean baseline" = reg_metrics(null_pred),
+  "Regression tree"        = reg_metrics(tree_reg_pred),
+  "Random forest"          = reg_metrics(rf_reg_pred)
+)
+
+round(reg_results, 2)
+
+```
+
+# Choosing tree size with CV Pruning.
+
+I will conduct CV prunning to make sure it is not overfitting using cv.tree() and prune.tree() to do cost-complexity pruning like in Tree Notes Pt. 2.
+
+**Instruction Requirements here:** Show the pruned tree itself and explain how you chose its size. 
+
+```{r, tree-tuning}
+
+# remember o.g tree already built called wnba_reg_tree
+# how many nodes does the tree have?
+summary(wnba_reg_tree) # 4 nodes
+
+pruning_path <- tree::prune.tree(wnba_reg_tree)
+train_games <- unique(wnba_player_train$game_id)
+game_index <- match(wnba_player_train$game_id, train_games)
+
+# The fitted tree and the fold assignments must use the same training rows
+cv_one_run <- function() {
+  fold_by_game <- sample(rep(1:10, length.out = length(train_games)))
+  fold_by_row <- fold_by_game[game_index]
+
+  fold_dev <- sapply(1:10, \(fold) {
+    fold_train <- wnba_player_train[fold_by_row != fold, ]
+    fold_valid <- wnba_player_train[fold_by_row == fold, ]
+
+    fold_tree <- tree(eFG_pct_formula, data = fold_train, mindev = 0.002)
+
+    if (nrow(fold_tree$frame) == 1L) {
+      dev <- sum((fold_valid$efg_pct - fold_tree$frame$yval[1])^2)
+      return(rep(dev, length(pruning_path$k)))
+    }
+
+    tree::prune.tree(fold_tree, newdata = fold_valid, k = pruning_path$k)$dev
+  })
+
+  list(size = pruning_path$size, dev = rowSums(fold_dev))
+}
+
+# 50 runs, each with a new random split of games into 10 folds
+set.seed(4654)
+wnba_cv <- map(1:50, \(r) cv_one_run())
+
+# Average CV deviance for each size
+wnba_dev <- tibble(size = wnba_cv[[1]]$size, cv_dev = rowMeans(sapply(wnba_cv, \(cv) cv$dev))
+)
+# Choose the lowest average CV deviance, favoring fewer leaves on a tie
+wnba_size <- min(wnba_dev$size[wnba_dev$cv_dev == min(wnba_dev$cv_dev)])
+
+wnba_dev
+wnba_size
+
+
+#prune the tree
+wnba_reg_tree_pruned <- prune.tree(wnba_reg_tree, best = wnba_size)
+
+# requirement 1: show prunned tree itself
+plot(wnba_reg_tree_pruned, type = "uniform", lwd = 2)
+text(wnba_reg_tree_pruned, pretty = 0, cex = 1.0)
+
+```
+**requirement 2:** 
+
+To select the regression tree size, we performed 10-fold cross-validation 50 times on the training data, keeping all player observations from the same game in the same fold. We averaged the cross-validation deviance for each candidate tree size across the 50 runs. The tree with two terminal nodes (one split) had the lowest average cross-validation deviance (459.16), so we pruned the full tree to two leaves.
+
+# Tune Random Forest using the mtry paramter with OOB
+
+**random forest requirements:**  report the out-of-bag error, the number of variables tried at each split (mtry), and a variable importance plot.
+
+```{r, tune-random-forest-reg}
+# remember current fit is called rf_reg_pred
+set.seed(4654)
+
+mtry_grid <- 1:7
+
+oob_by_mtry <- map(mtry_grid, \(m) {
+  fit <- randomForest(eFG_pct_formula, data = wnba_player_train, mtry = m, ntree = 200)
+  tibble(mtry = m, oob_error = tail(fit$mse, 1)) # OOB error after the last tree
+}) |> list_rbind()
+oob_by_mtry
+
+```
+
+To select mtry, we fitted regression forests with values from 1 to 7 on the training data and compared their out-of-bag mean squared errors. The lowest OOB MSE was 0.08667 at mtry = 1, so we selected that value for the final random forest.
+
+```{r, variable-importance-plot}
+# plot random forest using chosen mtry
+final_reg_rf <- randomForest(eFG_pct_formula, data = wnba_player_train, mtry = 1, ntree = 200, importance = TRUE)
+
+#variable importance plot
+imp <- importance(final_reg_rf, type = 1, scale = FALSE) |> as.data.frame() |> rownames_to_column("variable") |> rename(IncMSE = `%IncMSE`)
+
+ggplot(imp, aes(x = IncMSE, y = fct_reorder(variable, IncMSE))) + geom_col(fill = '#861F41') +
+  scale_y_discrete(labels = c(
+    "field_goals_attempted" = "Field Goals Attempted",
+    "minutes" = "Minutes",
+    "free_throws_attempted" = "Free Throws Attempted",
+    "assists" = "Assists",
+    "defensive_rebounds" = "Defensive Rebounds",
+    "turnovers" = "Turnovers",
+    "fouls" = "Fouls"
+  )) +
+  labs(x = "Increase in OOB MSE When Variable is shuffled", y = NULL, title = "Random Forest Variable Importance") + theme_minimal()
+```
+
+Field-goal attempts and minutes were the most important predictors of player-game eFG% in the random forest. Shuffling either produced nearly the same increase in out-of-bag mean squared error. Free-throw attempts ranked next, followed by defensive rebounds and assists. Turnovers and fouls had the smallest increases in error. Minutes was also the only predictor retained in the pruned regression tree, which split at 16.5 minutes. Field-goal attempts ranked alongside minutes in the forest, and the two were strongly correlated (r = 0.77), suggesting that they capture some of the same workload information. The importance plot shows which predictors the forest relied on, while the comparison on held-out games measures whether the forest improved prediction over the pruned tree.
+
+now we will compare to see which one (pruned tree or tuned random forest) predict better and how they compare to the baseline null model.
+
+# Compare both Pruned Tree and Tuned Random Forest test set performance against each other and Baseline
+
+**Requirements:** 
+
+- 1) Compare the test-set performance of the two models and explain what the forest gains, and what it costs in interpretability, relative to the single tree. 
+
+- 2) For every research question, report honest predictive performance (on a test set or by cross-validation, never training error alone), and compare it with an appropriate baseline. 
+
+**suggested baseline**: The null model, which predicts the training-set mean of the response for every observation
+
+**suggested metrics**:Test RMSE (in the response’s units), and MAE or test R^2
+
+```{r, comparison-code-reg-trees}
+# already calculated predictions for null model:
+# Null model: predict the training-set mean eFG% for every test row
+
+# null_mean <- mean(wnba_player_train$efg_pct)
+# null_pred <- rep(null_mean, nrow(wnba_player_test))
+
+# predictions for pruned tree and tuned random forest: 
+# named of fits: (wnba_reg_tree_pruned) and (final_reg_rf)
+tree_reg_final_pred <- predict(wnba_reg_tree_pruned, newdata = wnba_player_test)
+rf_reg_final_pred <- predict(final_reg_rf, newdata = wnba_player_test)
+
+actual_efg <- wnba_player_test$efg_pct
+# metrics function with R squared
+reg_metrics <- function(pred) {
+  stopifnot(length(pred) == length(actual_efg))
+  error <- actual_efg - pred
+
+  c(
+    RMSE = 100 * sqrt(mean(error^2)),
+    MAE  = 100 * mean(abs(error)),
+    R_Squared = 1 - sum(error^2) / sum((actual_efg - mean(actual_efg))^2)
+  )
+}
+
+reg_results <- data.frame(
+  Model = c("Baseline Null",
+            "Pruned Regression Tree",
+            "Tuned Random Forest"),
+  
+  RMSE = c(reg_metrics(null_pred)[1],
+           reg_metrics(tree_reg_final_pred)[1],
+           reg_metrics(rf_reg_final_pred)[1]),
+  
+  MAE = c(reg_metrics(null_pred)[2],
+          reg_metrics(tree_reg_final_pred)[2],
+          reg_metrics(rf_reg_final_pred)[2]),
+  
+  R_Sqaured = c(reg_metrics(null_pred)[3],
+                reg_metrics(tree_reg_final_pred)[3],
+                reg_metrics(rf_reg_final_pred)[3])
+)
+
+#round for dashboard / might be better as knitter table? not sure
+reg_results[-1] <- round(reg_results[-1], 3)
+
+kable(
+  reg_results,
+  caption = "Test-Set Performance Comparison of Pruned Tree and Tuned Random Forest Models",
+  col.names = c("Model", "RMSE", "MAE", "R Squared"),
+  align = c("l", "c", "c", "c"),
+  digits = 3
+)
+```
+
+The tuned random forest performed only slightly better than the pruned regression tree on the test set. The forest reduced MAE from 22.830 to 22.717 eFG percentage points, a gain of 0.113 points, while RMSE was nearly identical (29.766 versus 29.770). Both models had a test-set R² of 0.019 to three decimal places. The pruned tree gives one clear rule: it predicts 42.8% eFG below 16.5 minutes and 52.0% at or above that cutoff. The forest averages predictions from many trees, so its predictions are harder to explain with a single rule. In this sample, the gain in accuracy was small relative to that loss in interpretability.
+
+We evaluated both models on the same 71 held-out games, covering 1,316 player-game observations. The baseline predicted the training-set mean eFG% for every test observation and had an RMSE of 30.051 and an MAE of 23.010 eFG percentage points. Both models slightly improved on that baseline. Even the tuned forest, which had the lowest test MAE, reduced the average absolute error by only 0.293 eFG percentage points. These results suggest that the seven workload predictors offered limited predictive improvement for player-game eFG% on unseen games.
+
+# Research Question Answer: 
+
+Of the seven candidate predictors, the pruned regression tree retained only minutes played. It predicted 42.8% eFG for players who played fewer than 16.5 minutes and 52.0% for players who played at least 16.5 minutes. On the same 71 held-out games, the tuned random forest reduced MAE from 22.830 to 22.717 eFG percentage points, an improvement of 0.113 points. RMSE was nearly identical, and both models only slightly improved on the training-mean baseline. The single tree therefore provided a clear workload rule, with little loss in predictive accuracy relative to the forest.
+
+# Representative EDA for Dashboard:
+
+```{r, rep-eda}
+
+activity_bin <- function(x) {
+  cut(x, breaks = c(-Inf, 0, 1, 2, Inf),
+      labels = c("0", "1", "2", "3+"))
+}
+
+wnba_player_eda %>%
+  transmute(
+    efg_pct,
+    `Minutes` = cut(minutes, c(0, 10, 20, 30, Inf),
+                    labels = c("0–10", ">10–20", ">20–30", ">30"),
+                    include.lowest = TRUE),
+    `FG attempts` = cut(field_goals_attempted, c(0, 3, 7, 12, Inf),
+                        labels = c("1–3", "4–7", "8–12", "13+")),
+    `FT attempts` = cut(free_throws_attempted, c(-Inf, 0, 2, 5, Inf),
+                        labels = c("0", "1–2", "3–5", "6+")),
+    `Defensive rebounds` = activity_bin(defensive_rebounds),
+    `Assists` = activity_bin(assists),
+    `Turnovers` = activity_bin(turnovers),
+    `Fouls` = activity_bin(fouls)
+  ) %>%
+  pivot_longer(-efg_pct, names_to = "stat", values_to = "group") %>%
+  filter(!is.na(group)) %>%
+  mutate(stat = factor(stat, levels = unique(stat))) %>%
+  ggplot(aes(group, efg_pct)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6, outlier.size = 0.8) +
+  facet_wrap(~ stat, scales = "free_x", ncol = 4) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Player-game eFG% by workload and box-score activity",
+    x = NULL, y = "Player-game eFG%"
+  ) +
+  theme_minimal()
+
+```
+
+I selected minutes, field-goal attempts, free-throw attempts, defensive rebounds, assists, turnovers, and fouls as predictors of player-game eFG%. In the exploratory boxplots, the lowest minutes and field-goal attempt groups had lower median eFG% and more variability, while median eFG% rose modestly across free-throw attempt groups. Minutes and field-goal attempts were strongly correlated (r = 0.77), so they may capture some of the same workload information. The zero-defensive-rebound group had a lower median eFG%, and the zero-count groups for defensive rebounds, assists, turnovers, and fouls had wider spreads. I used the same seven predictors in both models so I could compare their prediction errors directly.
+
