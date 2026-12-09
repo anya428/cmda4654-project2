@@ -54,6 +54,7 @@ library(sandwich)
 library(htmltools)
 library(jsonlite)
 library(base64enc)
+library(DT)
 
 primary_color <- "#293E34"
 secondary_color <- "#526956"
@@ -93,23 +94,358 @@ TBD
 
 # DATA
 
-## Row {height="165px"}
+```{r}
+#| label: data-setup
+#| include: false
 
-::: {.card title="Data Source"}
-TBD
+data_overview <- read.csv(here("data", "processed",
+                               "player_box_2026_cleaned_V1.csv"))
+```
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+01 — DATA SOURCE & OVERVIEW
+
 :::
 
-## Row {height="390px"}
+## Row {height="350px"}
 
-::: {.card title="RQ5 Data Dictionary"}
-TBD
+::: {.card title="About Our Dataset" width="65%"}
+
+Our dataset consists of **WNBA player box scores from the 2026 regular season and postseason**. The statistics are originally collected by ESPN and made available through SportsDataverse.
+
+Each observation represents an individual player's performance in a particular game, including their playing time, shooting statistics, rebounds, assists, blocks, turnovers and other performance statistics.
+
+We cleaned the original data and created different versions of the dataset depending on the research question. These include player-level averages, per-36-minute statistics and historical performance statistics.
+
+This data allows us to explore player performance, identify patterns across positions and develop models that can provide useful insights for coaches, scouts and sports analysts.
+
 :::
 
-## Row {height="150px"}
+::: {.card title="Access Our Data" width="20%"}
 
-::: {.card title="Exploratory Data Analysis"}
-TBD
+**Original Data Source**
+
+[SportsDataverse — WNBA Player Box Scores](https://github.com/sportsdataverse/wehoop-wnba-data)
+
+**Dataset Documentation**
+
+[WNBA Player Box Score Documentation](https://github.com/sportsdataverse/wehoop-wnba-data/blob/main/docs/datasets/player_box.md)
+
+**Our Final Datasets**
+
+Google Drive link to be added.
+
 :::
+
+## Row {height="185px"}
+
+::: {.card .metric title="WNBA Season" expandable="false"}
+
+**2026**
+
+:::
+
+::: {.card .metric title="Player-Game Records" expandable="false"}
+
+**`r format(nrow(data_overview), big.mark = ",")`**
+
+:::
+
+::: {.card .metric title="Variables in Cleaned Dataset" expandable="false"}
+
+**`r ncol(data_overview)`**
+
+:::
+
+::: {.card .metric title="Research Questions" expandable="false"}
+
+**6**
+
+:::
+
+## Row {height="430px"}
+
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+02 — DATA DICTIONARY
+
+:::
+
+## Row {height="100px"}
+
+:::: {.card}
+::: {style="font-size: 18px; text-align: center;"}
+
+Our data dictionary describes the variables used throughout our analyses. 
+
+We sorted them by **general variables, original performance stats and research specific variables** because we used different versions of the same dataset for different research questions.
+
+:::
+::::
+
+## Row {.tabset height="720px"}
+
+::: {.card title="General Variables"}
+
+| Variable Name | Description | Type | Units / Values |
+|:--|:--|:--|:--|
+| `athlete_id` | Unique identifier for each player | Identifier | N/A |
+| `athlete_display_name` | Player's display name | Character | N/A |
+| `athlete_position_name` | Player's listed position | Categorical | Center, Forward, Guard |
+| `athlete_headshot_href` | URL of the player's headshot | Character | URL |
+| `game_id` | Unique identifier for each game | Identifier | N/A |
+| `game_date` | Date on which the game was played | Date | YYYY-MM-DD |
+| `season` | WNBA season year | Discrete numerical | Year |
+| `season_type` | Type of season or competition | Categorical | Season category |
+| `did_not_play` | Whether the player did not participate | Binary categorical | True / False |
+| `team_id` | Unique identifier for each team | Identifier | N/A |
+| `team_name` | Name of the player's team | Categorical | Team name |
+| `opponent_team_id` | Unique identifier for the opposing team | Identifier | N/A |
+| `opponent_team_name` | Name of the opposing team | Categorical | Team name |
+| `home_away` | Whether the player's team played at home or away | Categorical | Home / Away |
+| `starter` | Whether the player started the game | Binary categorical | True / False |
+| `team_winner` | Whether the player's team won the game | Binary categorical | True / False |
+| `team_score` | Final score of the player's team | Discrete numerical | Points |
+| `opponent_team_score` | Final score of the opposing team | Discrete numerical | Points |
+
+:::
+
+::: {.card title="Original Performance Statistics"}
+
+The following variables represent a player's performance in an individual game, before aggregation or other transformations.
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `minutes` | Total playing time | Numerical | Minutes |
+| `points` | Total points scored | Discrete numerical | Points |
+| `field_goals_made` | Successful field goals | Discrete numerical | Count |
+| `field_goals_attempted` | Total field goal attempts | Discrete numerical | Count |
+| `three_point_field_goals_made` | Successful three-point shots | Discrete numerical | Count |
+| `three_point_field_goals_attempted` | Total three-point shot attempts | Discrete numerical | Count |
+| `free_throws_made` | Successful free throws | Discrete numerical | Count |
+| `free_throws_attempted` | Total free throw attempts | Discrete numerical | Count |
+| `offensive_rebounds` | Rebounds collected on offense | Discrete numerical | Count |
+| `defensive_rebounds` | Rebounds collected on defense | Discrete numerical | Count |
+| `rebounds` | Total offensive and defensive rebounds | Discrete numerical | Count |
+| `assists` | Passes leading directly to a teammate's successful field goal | Discrete numerical | Count |
+| `steals` | Steals recorded | Discrete numerical | Count |
+| `blocks` | Opposing shots blocked | Discrete numerical | Count |
+| `turnovers` | Turnovers committed | Discrete numerical | Count |
+| `fouls` | Fouls committed | Discrete numerical | Count |
+| `plus_minus` | Team scoring differential while the player was on the court | Discrete numerical | Points |
+
+:::
+
+::: {.card title="Research Question Specific Variables"}
+
+The original performance statistics are transformed differently depending on the research question. For example, rebounds can represent a total, and minutes can be average playing time!
+
+**Regression Tree and Random Forest**
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `something` | something | something | something |
+
+**Multiple Linear Regression**
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `two_point_attempts` | Field goal attempts excluding three-point attempts | Discrete numerical | Count |
+| `two_point_made` | Field goals made excluding three-point field goals | Discrete numerical | Count |
+| `first_half_games` | Games played during the first half of the season | Discrete numerical | Games |
+| `second_half_games` | Games played during the second half of the season | Discrete numerical | Games |
+| `first_half_3pa` | Average first-half three-point attempts | Continuous numerical | Attempts/game |
+| `first_half_2pa` | Average first-half two-point attempts | Continuous numerical | Attempts/game |
+| `first_half_3pct` | First-half three-point shooting proportion | Continuous numerical | Proportion |
+| `first_half_2pct` | First-half two-point shooting proportion | Continuous numerical | Proportion |
+| `first_half_mpg` | Average first-half playing time | Continuous numerical | Minutes/game |
+| `second_half_3pa` | Average second-half three-point attempts | Continuous numerical | Attempts/game |
+| `position` | Player's listed position | Categorical | Center, Forward, Guard |
+| `total_3pa` | Total first-half three-point attempts | Discrete numerical | Count |
+| `total_2pa` | Total first-half two-point attempts | Discrete numerical | Count |
+
+**kNN Regression**
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `games` | Number of eligible games played | Discrete numerical | Games |
+| `minutes` | Average playing time | Continuous numerical | Minutes/game |
+| `points` | Average points scored | Continuous numerical | Points/game |
+| `assists` | Average assists | Continuous numerical | Assists/game |
+| `rebounds` | Average rebounds | Continuous numerical | Rebounds/game |
+| `steals` | Average steals | Continuous numerical | Steals/game |
+| `blocks` | Average blocks | Continuous numerical | Blocks/game |
+| `turnovers` | Average turnovers | Continuous numerical | Turnovers/game |
+| `fouls` | Average fouls | Continuous numerical | Fouls/game |
+
+**Classification Tree and Random Forest**
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `something` | something | something | something |
+
+**kNN Classification**
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `minutes` | Total eligible playing time across games | Numerical | Minutes |
+| `points` | Adjusted scoring rate | Continuous numerical | Points/36 min |
+| `rebounds` | Adjusted rebounding rate | Continuous numerical | Rebounds/36 min |
+| `offensive_rebounds` | Adjusted offensive rebounding rate | Continuous numerical | Rebounds/36 min |
+| `defensive_rebounds` | Adjusted defensive rebounding rate | Continuous numerical | Rebounds/36 min |
+| `blocks` | Adjusted blocking rate | Continuous numerical | Blocks/36 min |
+| `assists` | Adjusted assist rate | Continuous numerical | Assists/36 min |
+| `three_point` | Adjusted three-point attempt rate | Continuous numerical | Attempts/36 min |
+| `steals` | Adjusted steal rate | Continuous numerical | Steals/36 min |
+| `turnovers` | Adjusted turnover rate | Continuous numerical | Turnovers/36 min |
+| `fouls` | Adjusted foul rate | Continuous numerical | Fouls/36 min |
+| `fga` | Adjusted field goal attempt rate | Continuous numerical | Attempts/36 min |
+| `fta` | Adjusted free throw attempt rate | Continuous numerical | Attempts/36 min |
+
+**Logistic Regression**
+
+| Variable Name | Description | Type | Units |
+|:--|:--|:--|:--|
+| `double_double` | Whether a player reached double digits in at least two statistical categories | Binary categorical | 0 / 1 |
+| `points_last5` | Average points over previous five appearances | Continuous numerical | Points/game |
+| `rebounds_last5` | Average rebounds over previous five appearances | Continuous numerical | Rebounds/game |
+| `assists_last5` | Average assists over previous five appearances | Continuous numerical | Assists/game |
+| `minutes_last5` | Average playing time over previous five appearances | Continuous numerical | Minutes/game |
+| `steals_last5` | Average steals over previous five appearances | Continuous numerical | Steals/game |
+| `blocks_last5` | Average blocks over previous five appearances | Continuous numerical | Blocks/game |
+| `turnovers_last5` | Average turnovers over previous five appearances | Continuous numerical | Turnovers/game |
+| `double_double_last5` | Proportion of previous five appearances with a double-double | Continuous numerical | Proportion |
+| `days_since_appearance` | Number of days since the player's previous appearance | Discrete numerical | Days |
+
+:::
+::: {.card title="Complete Dataset"}
+
+This table describes all 68 variables in our cleaned WNBA player box score data set, including variables not directly used in our models.
+
+| Variable Name | Description | Type | Units / Values |
+|:--|:--|:--|:--|
+| `game_id` | Unique ESPN game identifier | Identifier | N/A |
+| `season` | WNBA season year | Discrete numerical | Year |
+| `season_type` | Type of season or competition | Categorical | Season category |
+| `game_date` | Date of the game | Date | YYYY-MM-DD |
+| `game_date_time` | Scheduled game date and time | Datetime | Eastern Time |
+| `athlete_id` | Unique ESPN player identifier | Identifier | N/A |
+| `athlete_display_name` | Player's display name | Character | N/A |
+| `team_id` | Unique ESPN team identifier | Identifier | N/A |
+| `team_name` | Team nickname | Categorical | Team name |
+| `team_location` | Geographic location associated with the team | Categorical | Location |
+| `team_short_display_name` | Shortened team display name | Character | N/A |
+| `minutes` | Total playing time during the game | Numerical | Minutes |
+| `field_goals_made` | Successful field goals | Discrete numerical | Count |
+| `field_goals_attempted` | Total attempted field goals | Discrete numerical | Count |
+| `three_point_field_goals_made` | Successful three-point shots | Discrete numerical | Count |
+| `three_point_field_goals_attempted` | Attempted three-point shots | Discrete numerical | Count |
+| `free_throws_made` | Successful free throws | Discrete numerical | Count |
+| `free_throws_attempted` | Attempted free throws | Discrete numerical | Count |
+| `offensive_rebounds` | Rebounds collected on offense | Discrete numerical | Count |
+| `defensive_rebounds` | Rebounds collected on defense | Discrete numerical | Count |
+| `rebounds` | Combined offensive and defensive rebounds | Discrete numerical | Count |
+| `assists` | Passes credited with leading to successful field goals | Discrete numerical | Count |
+| `steals` | Steals recorded | Discrete numerical | Count |
+| `blocks` | Opposing shots blocked | Discrete numerical | Count |
+| `turnovers` | Turnovers committed | Discrete numerical | Count |
+| `fouls` | Personal fouls committed | Discrete numerical | Count |
+| `plus_minus` | Team scoring differential while the player was on the court | Discrete numerical | Points |
+| `points` | Total points scored by the player | Discrete numerical | Points |
+| `starter` | Whether the player started the game | Binary categorical | True / False |
+| `ejected` | Whether the player was ejected from the game | Binary categorical | True / False |
+| `did_not_play` | Whether the player did not participate in the game | Binary categorical | True / False |
+| `reason` | Recorded explanation associated with the player's status | Character | N/A |
+| `active` | Whether the player is marked as active | Binary categorical | True / False |
+| `athlete_jersey` | Player's jersey number | Identifier | Jersey number |
+| `athlete_short_name` | Abbreviated player name | Character | N/A |
+| `athlete_headshot_href` | Link to the player's headshot | Character | URL |
+| `athlete_position_name` | Player's listed basketball position | Categorical | Position name |
+| `athlete_position_abbreviation` | Abbreviated player position | Categorical | C, F, G, etc. |
+| `team_display_name` | Full display name of the player's team | Categorical | Team name |
+| `team_uid` | ESPN universal team identifier | Identifier | N/A |
+| `team_slug` | URL-friendly identifier for the team | Character | N/A |
+| `team_logo` | Link to the team's logo | Character | URL |
+| `team_abbreviation` | Abbreviated team name | Categorical | Team abbreviation |
+| `team_color` | Primary team color | Character | Hex color code |
+| `team_alternate_color` | Secondary team color | Character | Hex color code |
+| `home_away` | Whether the player's team played at home or away | Categorical | Home / Away |
+| `team_winner` | Whether the player's team won the game | Binary categorical | True / False |
+| `team_score` | Final score of the player's team | Discrete numerical | Points |
+| `opponent_team_id` | Unique identifier for the opposing team | Identifier | N/A |
+| `opponent_team_name` | Opposing team's nickname | Categorical | Team name |
+| `opponent_team_location` | Geographic location associated with the opposing team | Categorical | Location |
+| `opponent_team_display_name` | Full display name of the opposing team | Categorical | Team name |
+| `opponent_team_abbreviation` | Abbreviated opposing team name | Categorical | Team abbreviation |
+| `opponent_team_logo` | Link to the opposing team's logo | Character | URL |
+| `opponent_team_color` | Primary color of the opposing team | Character | Hex color code |
+| `opponent_team_alternate_color` | Secondary color of the opposing team | Character | Hex color code |
+| `opponent_team_score` | Final score of the opposing team | Discrete numerical | Points |
+| `sc_fga` | Second-chance field goal attempts | Discrete numerical | Count |
+| `sc_fgm` | Successful second-chance field goals | Discrete numerical | Count |
+| `sc_fg3a` | Second-chance three-point attempts | Discrete numerical | Count |
+| `sc_fg3m` | Successful second-chance three-point shots | Discrete numerical | Count |
+| `sc_fta` | Second-chance free throw attempts | Discrete numerical | Count |
+| `sc_ftm` | Successful second-chance free throws | Discrete numerical | Count |
+| `sc_fg_pts` | Points scored from second-chance field goals | Discrete numerical | Points |
+| `sc_ft_pts` | Points scored from second-chance free throws | Discrete numerical | Points |
+| `sc_pts` | Total second-chance points scored | Discrete numerical | Points |
+| `sc_ast` | Assists credited on second-chance field goals | Discrete numerical | Count |
+| `sc_fg_pct` | Proportion of successful second-chance field goal attempts | Continuous numerical | Proportion (0–1) |
+
+**Second-chance statistics (`sc_`):** Statistics recorded when a team gets another chance to score after an offensive rebound, before losing possession of the ball.
+
+**Source:** [SportsDataverse — WNBA Player Box Score Documentation](https://github.com/sportsdataverse/wehoop-wnba-data/blob/main/docs/datasets/player_box.md)
+
+:::
+
+## Row {height="85px"}
+
+::: {.card .section-header expandable="false"}
+
+03 — DATA PREVIEW
+
+:::
+
+## Row {height="520px"}
+
+```{r}
+#| label: data-preview
+#| title: Cleaned WNBA Player Box Scores
+
+data_preview <- data_overview %>%
+  dplyr::select(game_date, athlete_display_name,
+                athlete_position_name, team_name,
+                minutes, points, rebounds, assists,
+                steals, blocks, turnovers, fouls)
+
+DT::datatable(
+  head(data_preview, 100),
+  rownames = FALSE,
+  width = "100%",
+  class = "compact stripe hover",
+  colnames = c("Game Date", "Player", "Position", "Team",
+               "MIN", "PTS", "REB", "AST",
+               "STL", "BLK", "TO", "PF"),
+  options = list(
+    pageLength = 8,
+    lengthChange = FALSE,
+    searching = TRUE,
+    autoWidth = FALSE,
+    ordering = TRUE,
+    order = list(),
+    columnDefs = list(
+      list(className = "dt-center", targets = 4:11)
+    )
+  )
+)
+```
 
 # REG TREE/RF {#rq1}
 
@@ -1258,7 +1594,7 @@ We want to estimate scoring without using shooting statistics and determine whet
 
 :::
 
-::: {.card .metric title="Test RMSE (PPG)" expandable="false"}
+::: {.card .metric title="Test RMSE" expandable="false"}
 
 **`r sprintf("%.2f", rq3_final.tab[1, "RMSE"])`**
 
@@ -1455,19 +1791,19 @@ We can compare these three models to see which combinations and whether addition
 
 :::
 
-## Row {height="320px"}
+## Row {height="430px"}
 
-::: {.card title="k-Nearest Neighbors Regression" width="40%"}
+<!-- ::: {.card title="k-Nearest Neighbors Regression" width="40%"} -->
 
-For each testing player, k-NN finds the **k most similar training players** using their predictor values and averages their scoring averages.
+<!-- For each testing player, k-NN finds the **k most similar training players** using their predictor values and averages their scoring averages. -->
 
-$$
-\widehat{y} = \frac{1}{k}\sum_{i \in N_k(x)} y_i
-$$
+<!-- $$ -->
+<!-- \widehat{y} = \frac{1}{k}\sum_{i \in N_k(x)} y_i -->
+<!-- $$ -->
 
-We standardize predictors using the training means and standard deviations so that differences in numerical scales do not dominate the distance calculation.
+<!-- We standardize predictors using the training means and standard deviations so that differences in numerical scales do not dominate the distance calculation. -->
 
-:::
+<!-- ::: -->
 
 :::: {.card title="Training and Testing Data" width="25%"}
 
@@ -1496,7 +1832,7 @@ Testing Players — 30%
 :::
 ::::
 
-::: {.card title="Cross-Validation"}
+::: {.card title="Cross-Validation" width="25%"}
 
 We tested **k = 1 to 100** using five-fold cross-validation on the training data.
 
@@ -1506,39 +1842,7 @@ We select the predictor set and k with the lowest mean validation RMSE. The test
 
 :::
 
-## Row {height="420px"}
-
-```{r}
-#| label: rq3-model-selection
-#| title: Comparing Predictor Sets
-#| fig-width: 8
-#| fig-height: 3.7
-
-ggplot() +
-  geom_line(data = rq3_cv.1,
-            aes(x = k, y = RMSE, color = "Minutes Only"),
-            linewidth = 0.9) +
-  geom_line(data = rq3_cv.2,
-            aes(x = k, y = RMSE, color = "Minutes and Turnovers"),
-            linewidth = 1.1) +
-  geom_line(data = rq3_cv.3,
-            aes(x = k, y = RMSE, color = "All Seven Predictors"),
-            linewidth = 0.9) +
-  geom_vline(xintercept = rq3_k.best,
-             color = comparison_color,
-             linetype = "dashed") +
-  geom_point(data = rq3_cv.2 %>% filter(k == rq3_k.best),
-             aes(x = k, y = RMSE),
-             color = accent_color, size = 4) +
-  scale_color_manual(values = rq3_model_colors) +
-  scale_x_continuous(breaks = c(1, 20, 40, 60, 80, 100)) +
-  labs(x = "Number of Neighbors (k)",
-       y = "Mean Validation RMSE",
-       color = NULL) +
-  theme(legend.text = element_text(size = 12))
-```
-
-:::: {.card title="Cross-Validation Results" width="42%"}
+:::: {.card title="Cross-Validation Results"}
 
 ```{r}
 #| label: rq3-cv-table
@@ -1560,27 +1864,38 @@ Minutes + Turnovers
 
 :::
 ::::
+<!-- ## Row {height="420px"} -->
 
-## Row {height="340px"}
+## Row {height="450px"}
+
 
 ```{r}
-#| label: rq3-training-validation
-#| title: Training vs. Validation Error
-#| fig-width: 5.5
-#| fig-height: 3.5
+#| label: rq3-model-selection
+#| title: Comparing Predictor Sets
+#| fig-width: 11
+#| fig-height: 4.5
 
-ggplot(rq3_cv.2, aes(x = k)) +
-  geom_line(aes(y = Train.RMSE, color = "Training"),
-            linewidth = 1) +
-  geom_line(aes(y = RMSE, color = "Cross-Validation"),
-            linewidth = 1) +
+ggplot() +
+  geom_line(data = rq3_cv.1,
+            aes(x = k, y = RMSE, color = "Minutes Only"),
+            linewidth = 0.9) +
+  geom_line(data = rq3_cv.2,
+            aes(x = k, y = RMSE, color = "Minutes and Turnovers"),
+            linewidth = 1.1) +
+  geom_line(data = rq3_cv.3,
+            aes(x = k, y = RMSE, color = "All Seven Predictors"),
+            linewidth = 0.9) +
   geom_vline(xintercept = rq3_k.best,
-             linetype = "dashed",
-             color = comparison_color) +
-  scale_color_manual(values = c("Training" = secondary_color,
-                                 "Cross-Validation" = accent_color)) +
-  labs(x = "Number of Neighbors (k)",
-       y = "RMSE", color = NULL) +
+             color = comparison_color,
+             linetype = "dashed") +
+  geom_point(data = rq3_cv.2 %>% filter(k == rq3_k.best),
+             aes(x = k, y = RMSE),
+             color = accent_color, size = 4) +
+  scale_color_manual(values = rq3_model_colors) +
+  scale_x_continuous(breaks = c(1, 20, 40, 60, 80, 100)) +
+  labs(x = "k",
+       y = "RMSE",
+       color = NULL) +
   theme(legend.text = element_text(size = 12))
 ```
 
@@ -1597,21 +1912,21 @@ ggplot(rq3_cv.2, aes(x = k, y = MSPE)) +
              linetype = "dashed") +
   geom_point(data = rq3_cv.2 %>% filter(k == rq3_k.best),
              color = accent_color, size = 4) +
-  labs(x = "Number of Neighbors (k)",
-       y = "Mean Validation MSPE")
+  labs(x = "k",
+       y = "MSPE")
 ```
 
-::: {.card title="Bias-Variance Tradeoff" width="28%"}
+<!-- ::: {.card title="Bias-Variance Tradeoff" width="28%"} -->
 
-**Small k:** Predictions are sensitive to individual observations, which can lead to overfitting.
+<!-- **Small k:** Predictions are sensitive to individual observations, which can lead to overfitting. -->
 
-**Large k:** Predictions average increasingly dissimilar players, resulting in oversmoothing.
+<!-- **Large k:** Predictions average increasingly dissimilar players, resulting in oversmoothing. -->
 
-We select k by minimizing mean validation RMSE rather than training error.
+<!-- We select k by minimizing mean validation RMSE rather than training error. -->
 
-MSPE is also calculated using the validation folds, without using the test set.
+<!-- MSPE is also calculated using the validation folds, without using the test set. -->
 
-:::
+<!-- ::: -->
 
 ## Row {height="85px"}
 
@@ -1621,12 +1936,12 @@ MSPE is also calculated using the validation folds, without using the test set.
 
 :::
 
-## Row {height="445px"}
+## Row {height="420px"}
 
 ```{r}
 #| label: rq3-predicted-actual
 #| title: Predicted vs. Actual Points per Game
-#| fig-width: 5.5
+#| fig-width: 10
 #| fig-height: 4.5
 #| dev.args: {bg: "transparent"}
 
@@ -1636,17 +1951,16 @@ ggplot(rq3_results, aes(x = predicted, y = actual)) +
               linetype = "dashed",
               linewidth = 1) +
   geom_point(color = primary_color, alpha = 0.75, size = 3) +
-  coord_equal() +
-  labs(subtitle = paste("Held-out test players | k =", rq3_k.best),
+  labs(subtitle = paste("Test Dataset | k =", rq3_k.best),
        x = "Predicted Points per Game",
-       y = "Actual Points per Game") +
-  theme(
-    axis.title = element_text(size = 14),
-    axis.text = element_text(size = 12),
-    plot.subtitle = element_text(size = 13),
-    plot.background = element_rect(fill = "transparent", color = NA),
-    plot.margin = margin(5, 5, 5, 5)
-  )
+       y = "Actual Points per Game") 
+  # + theme(
+  #   axis.title = element_text(size = 14),
+  #   axis.text = element_text(size = 12),
+  #   plot.subtitle = element_text(size = 13),
+  #   plot.background = element_rect(fill = "transparent", color = NA),
+  #   plot.margin = margin(5, 5, 5, 5)
+  # )
 ```
 
 ```{r}
@@ -1684,7 +1998,7 @@ ggplot(rq3_compare.long,
   scale_fill_manual(values = rq3_model_colors) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
   labs(subtitle = "Lower prediction error is better",
-       x = NULL, y = "Prediction Error (PPG)", fill = NULL) +
+       x = NULL, y = "Prediction Error", fill = NULL) +
   theme(
     legend.text = element_text(size = 12),
     legend.key.size = grid::unit(0.4, "cm"),
@@ -1692,7 +2006,7 @@ ggplot(rq3_compare.long,
   )
 ```
 
-## Row {height="370px"}
+## Row {height="400px"}
 
 ::: {.card title="Regression Metrics" width="48%"}
 
@@ -1704,45 +2018,41 @@ knitr::kable(rq3_final.tab,
              col.names = c("RMSE", "MAE", "R²"))
 ```
 
-**RMSE:** Measures prediction error while giving greater weight to larger errors.
+**RMSE:** Measures how far our predictions are from the actual values, with a larger penalty for bigger errors.
 
-**MAE:** Average absolute difference between actual and predicted values.
+**MAE:** How many points per game our predictions are off by on average.
 
-**R²:** Reduction in squared error relative to predicting the test-set mean.
+**R²:** How much better our model performs (in terms of squared error) compared to simply predicting the test set average (baseline).
 
-:::
-
-:::: {.card title="Interpreting Model Performance"}
-
-::: {style="background-color: #DFE6DA; padding: 12px; border-radius: 5px; text-align: center;"}
-
-::: {style="font-size: 40px; color: #293E34;"}
-
-**`r sprintf("%.1f%%", 100 * (1 - rq3_final.tab[1, "RMSE"] / rq3_final.tab[3, "RMSE"]))`**
+Lower RMSE and MAE values and higher R² values indicate better model performance.
 
 :::
 
-Reduction in RMSE Compared with the Mean Baseline
+::: {.card title="Interpreting Model Performance" width="40%"}
+
+::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center; font-size: 30px;"}
+
+**`r sprintf("%.1f%%", 100 * (1 - rq3_final.tab[1, "RMSE"] / rq3_final.tab[3, "RMSE"]))`** — Reduction in RMSE Compared to the Baseline
 
 :::
 
-Our baseline predicts the training mean of **`r sprintf("%.2f", mean(rq3_train.y))` PPG** for every testing player. Both k-NN models substantially outperform this baseline.
+Our baseline predicts **`r sprintf("%.2f", mean(rq3_train.y))` points per game** for every test player, which is the average points per game of our training players. Both k-NN models perform much better than this baseline.
 
-Although adding turnovers improved cross-validation performance, the minutes-only model performed better on the held-out test set.
+Although minutes and turnovers performed best during cross-validation, using only minutes gave better results on the test data.
 
-This suggests that turnovers may not consistently improve predictions beyond playing time alone. We retain the model selected through cross-validation to avoid using the test set for model selection.
+This suggests that adding more predictors does not always improve predictions. We keep the minutes and turnovers model because our final model was chosen using cross-validation, not the test results.
 
 ::::
 
-## Row {height="85px"}
+<!-- ## Row {height="85px"} -->
 
-::: {.card .section-header expandable="false"}
+<!-- ::: {.card .section-header expandable="false"} -->
 
-05 — RESIDUAL DIAGNOSTICS
+<!-- 05 — RESIDUAL DIAGNOSTICS -->
 
-:::
+<!-- ::: -->
 
-## Row {height="490px"}
+## Row {height="520px"}
 
 ```{r}
 #| label: rq3-residuals
@@ -1760,19 +2070,21 @@ ggplot(rq3_results, aes(x = predicted, y = residual)) +
               se = FALSE,
               color = accent_color,
               linewidth = 1) +
-  labs(x = "Predicted Points per Game",
-       y = "Residual (Actual - Predicted)")
+  labs(x = "Predicted Points",
+       y = "Residual")
 ```
 
 :::: {.card title="Understanding Our Prediction Errors" width="43%"}
 
-::: {style="background-color: #DFE6DA; padding: 10px; border-radius: 5px; text-align: center; font-size: 22px;"}
+::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center; font-size: 22px;"}
 
-**Overall Mean Error: `r sprintf("%.3f", rq3_me)` PPG**
+**Overall Mean Error: `r sprintf("%.3f", rq3_me)` points per game**
 
 :::
 
-The overall mean error is close to zero, indicating little overall directional bias. However, the residual plot shows some curvature and greater variability at higher predicted scoring averages.
+Our mean error is close to zero, meaning we do not consistently predict too high or too low overall. However, the residual plot shows larger variation in prediction errors for higher predicted scoring averages.
+
+So to check this bias, we can divide our predictions into three groups (based on how many points they are predicted to score) and calculate the mean error for each group instead!
 
 ```{r}
 #| label: rq3-hidden-bias-table
@@ -1780,16 +2092,16 @@ The overall mean error is close to zero, indicating little overall directional b
 knitr::kable(
   data.frame(
     `Prediction Group` = names(rq3_group_errors),
-    `Mean Error (PPG)` = as.numeric(rq3_group_errors),
+    `Mean Error` = as.numeric(rq3_group_errors),
     check.names = FALSE
   ),
   digits = 3
 )
 ```
 
-The model slightly overpredicts scoring in the low and high prediction groups and underpredicts scoring in the middle group.
+Our model slightly overestimates scoring in the low and high groups and slightly underestimates scoring in the middle group.
 
-Positive residuals indicate underprediction, while negative residuals indicate overprediction.
+NOTE: A positive error means we predicted too low, while a negative error means we predicted too high.
 
 ::::
 
@@ -1805,23 +2117,22 @@ Positive residuals indicate underprediction, while negative residuals indicate o
 
 ::: {.card title="What Did We Find?" width="55%"}
 
-Our selected k-NN model estimates scoring averages using only **minutes and turnovers**, with predictions differing from actual scoring averages by approximately **`r sprintf("%.2f", rq3_final.tab[1, "MAE"])` points per game** on average.
+Our kNN model predicts a player's average points per game using only **minutes and turnovers**. On average, our predictions are off by **`r sprintf("%.2f", rq3_final.tab[1, "MAE"])` points per game**.
 
-Playing time alone provides substantial information about scoring. Adding more predictors does not necessarily improve performance.
+Playing time alone is a strong predictor of scoring, and adding more predictors does not always improve our results.
 
-**Practical Application:** Our model could help analysts establish a scoring reference based on statistically similar players and identify players who score considerably more or less than expected for further investigation.
+**Practical Application:** Analysts can use this model to identify players who score more or less than expected compared to players with similar playing time and turnovers.
 
 :::
 
 ::: {.card title="Limitations"}
 
-- Only one season of data and `r nrow(rq3_test)` held-out players.
-- Players with fewer than five eligible games were excluded.
-- Each player receives equal weight regardless of games played.
-- Regular-season and postseason statistics were combined.
-- Players sharing teams and games may have related statistics.
-- Shooting efficiency and offensive roles are not directly captured.
-- The model estimates same-period scoring averages rather than forecasting future performance.
+- We only use one season of data and have 65 players in our test set
+- Players who played fewer than five games were excluded
+- All players are treated equally, regardless of how many games they played
+- Regular-season and playoff statistics are combined
+- Players on the same team may have related performance statistics.
+- The model estimates scoring averages for the same season rather than predicting future performance.
 
 :::
 
@@ -1984,7 +2295,7 @@ rq5_knn.cm <- caret::confusionMatrix(data = rq5_knn_classes,
                                     reference = rq5_test_classes)
 
 rq5_overall <- c("Accuracy", "Kappa", "AccuracyNull")
-rq5_stats <- c("Sensitivity", "Specificity", "Pos Pred Value", "Balanced Accuracy")
+rq5_stats <- c("Sensitivity", "Specificity", "Precision", "Balanced Accuracy")
 rq5_by.class <- t(round(rq5_knn.cm$byClass[, rq5_stats], 3))
 colnames(rq5_by.class) <- levels(rq5_train_classes)
 
@@ -2017,7 +2328,7 @@ rq5_comparison$Error <- 1 - rq5_comparison$Accuracy
 
 :::: card
 ::: {style="font-size: 20px; text-align: center;"}
-In basketball, there are **three main positions** on the court: **Centers, forwards and guards**. There are 5 players total (1 center, 2 forwards, and 2 guards). Each of these players have **different roles** and responsibilities on the court. We are hoping these will be **reflected in their player statistics** across the season. We want to see if we can **use these statistics**, identify patterns and **predict their listed position**.
+In basketball, there are **three main positions** on the court: **Centers, forwards and guards**. There are 5 players total (1 center, 2 forwards, and 2 guards). Each of these players have **different roles** and responsibilities on the court. We are hoping these will be **reflected in their player statistics** across the season. We want to see if we can **use these statistics**, identify patterns and **predict their "official" position**.
 :::
 ::::
 
@@ -2047,23 +2358,51 @@ In basketball, there are **three main positions** on the court: **Centers, forwa
 :::
 ::::
 
+## Row
+
+:::: {.card .metric expandable="false"}
+::: {style="font-size: 15px"}
+TOTAL DATA SIZE
+:::
+::::
+
+:::: {.card .metric expandable="false"}
+::: {style="font-size: 15px"}
+HOW ACCURATELY THE MODEL PREDICTS PLAYER POSITIONS
+:::
+::::
+
+:::: {.card .metric expandable="false"}
+::: {style="font-size: 15px"}
+HOW ACCURATELY THE MODEL PREDICTS PLAYER POSITIONS, BUT ALSO ACCOUNTING FOR CLASS IMBALANCE
+:::
+::::
+
+:::: {.card .metric expandable="false"}
+::: {style="font-size: 15px"}
+NUMBER OF NEAREST NEIGHBORS TAKEN INTO ACCOUNT WHEN MAKING A PREDICITION
+:::
+::::
+
 ## Row {height="100px"}
 
 ::: {.card .section-header expandable="false"}
 01 — DATA PREPARATION
 :::
 
-## Row {height="310px"}
+## Row {height="400px"}
 
-::: {.card title="Preparing the Data" width = "40%"}
-We use the 2026 regular-season and postseason player box scores.
+::: {.card title="Preparing the Data" width = "31%"}
 
-- Removed players who did not play and observations with no positive recorded minutes.
-- Combined each player's statistics across games.
-- Converted each statistic to a rate per **36 minutes** using total statistics and total minutes.
+We use player box scores from the 2026 regular season and postseason.
+
+- Removed game observations where players did not play or had no positive recorded minutes.
+- Combined each player's statistics across all games played.
+- Converted performance statistics to rates per **36 minutes** of playing time.
 - Kept players with at least **36 total minutes**.
 
-We have **`r nrow(rq5_final)` players** and one row per player. Guards are the largest group.
+Our final data set contains **`r nrow(rq5_final)` players**. 
+Data set is now observation per player.
 :::
 
 ```{r}
@@ -2083,8 +2422,16 @@ ggplot(rq5_final, aes(x = athlete_position_name,
   theme(legend.position = "none")
 ```
 
-::: {.card title="Why the per-36-minute rate?"}
+::: {.card title="NOTES"}
+**Why the per-36-minute rate?**
+
 Using per-36-minute statistics allows us to compare players who have different amounts of playing time. We excluded players with fewer than 36 total minutes because their rates could be heavily influenced by a small number of plays.
+
+--- --- --- ---
+
+**Notice the class imbalance?**
+
+Notice that there is a substantial difference in the number of observations we have per position (class). We'll need to take this into account during modeling and evaluation!
 :::
 
 ## Row {height="100px"}
@@ -2093,12 +2440,12 @@ Using per-36-minute statistics allows us to compare players who have different a
 02 — EXPLORATORY DATA ANALYSIS
 :::
 
-## Row {height="620px"}
+## Row {height="500px"}
 
 ```{r}
 #| label: rq5-feature-distributions
 #| title: Performance Statistics by Player Position (Training Data)
-#| fig-width: 8
+#| fig-width: 12
 #| fig-height: 6.3
 
 rq5_long <- rq5_train %>%
@@ -2120,14 +2467,20 @@ ggplot(rq5_long, aes(x = athlete_position_name, y = Value,
   theme(legend.position = "none")
 ```
 
-::: {.card title="What We Notice" width="45%"}
-**Rebounds and blocks:** Centers usually have higher rates than guards, with forwards in between.
+::: {.card title="What We Notice" width="50%"}
+**Rebounds and blocks:** The centers usually have the highest rates for these metrics. Gaurds have the least and forwards are somewhere in between.
 
 **Assists:** Guards tend to have higher assist rates than the other two positions.
 
-**Three-point attempts:** Guards tend to attempt more three-pointers than centers.
+**Three-point attempts:** Guards tend to attempt more three-pointers than the other two positions. 
 
-**Forwards:** Their statistics overlap with both other positions, so we expect some difficulty distinguishing them.
+--- --- --- ---
+
+**Forwards:** Notice that forwards aren't "highest" or "lowest" in any of the metrics. They are always somewhere in between. 
+
+In context this makes sense since they have responsibilities both of the centers and the guards. 
+
+An anticipated problem from these findings, however, is that they will be hard to distinguish and predict!
 :::
 
 ## Row {height="100px"}
@@ -2136,42 +2489,46 @@ ggplot(rq5_long, aes(x = athlete_position_name, y = Value,
 03 — FEATURE SELECTION
 :::
 
-## Row {height="350px"}
+## Row {height="500px"}
 
 ```{r}
 #| label: rq5-correlations
-#| title: Identifying Redundant Predictors
-#| fig-width: 6.5
-#| fig-height: 3.5
+#| title: Correlation Matrix of Performance Statistics
+#| fig-width: 10
+#| fig-height: 6
 
 rq5_cor <- cor(rq5_eda %>%
   dplyr::select(-athlete_id, -athlete_position_name, -minutes))
 
-rq5_cor_table <- data.frame(
-  Variables = c("Rebounds vs. Defensive Rebounds",
-                "Rebounds vs. Offensive Rebounds",
-                "Points vs. Field Goal Attempts",
-                "Points vs. Free Throw Attempts"),
-  Correlation = c(rq5_cor["rebounds", "defensive_rebounds"],
-                  rq5_cor["rebounds", "offensive_rebounds"],
-                  rq5_cor["points", "fga"],
-                  rq5_cor["points", "fta"])
-)
+rq5_cor_df <- as.data.frame(as.table(rq5_cor))
 
-ggplot(rq5_cor_table, aes(x = reorder(Variables, Correlation),
-                          y = Correlation)) +
-  geom_col(fill = accent_color, width = 0.65) +
-  geom_text(aes(label = sprintf("%.2f", Correlation)),
-            hjust = -0.15, color = primary_color, size = 4.5) +
-  coord_flip() +
-  scale_y_continuous(limits = c(0, 1.08), breaks = seq(0, 1, 0.25)) +
-  labs(x = NULL, y = "Pearson Correlation Coefficient") +
-  theme(panel.grid.major.y = element_blank())
+ggplot(rq5_cor_df, aes(x = Var1, y = Var2, fill = Freq)) +
+  geom_tile(color = widget_color) +
+  geom_text(aes(label = sprintf("%.2f", Freq),
+                color = abs(Freq) > 0.65),
+            size = 3.5) +
+  scale_color_manual(values = c("TRUE" = widget_color,
+                                "FALSE" = primary_color),
+                     guide = "none") +
+  scale_fill_gradient2(low = accent_color,
+                       mid = widget_color,
+                       high = primary_color,
+                       midpoint = 0,
+                       limits = c(-1, 1)) +
+  scale_y_discrete(limits = rev) +
+  coord_equal() +
+  labs(x = NULL, y = NULL, fill = "Correlation") +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.text = element_text(size = 11),
+    panel.grid = element_blank(),
+    legend.position = "right"
+  )
 ```
 
 ```{r}
 #| label: rq5-tree-importance
-#| title: Exploratory Tree Importance
+#| title: Exploratory Tree To Help with Feature Selection
 #| fig-width: 6.5
 #| fig-height: 3.5
 
@@ -2187,8 +2544,12 @@ ggplot(rq5_importance, aes(x = reorder(Variable, Importance),
 
 <!-- ## Row {height="180px"} -->
 
-::: {.card title="Why These Four Predictors?"}
-Total rebounds already include offensive and defensive rebounds, so using all three would give rebounding extra weight in k-NN. Points and field goal attempts are also strongly related. Our exploratory tree and the distributions above support using **rebounds, blocks, assists and three-point attempts per 36 minutes**. The tree helps us choose features; it does not prove that these are the best possible features for k-NN.
+::: {.card title="Why These Four Predictors?" width="30%"}
+Total rebounds already include offensive and defensive rebounds (hence the high correlation values), so using all three would give rebounding overinflated extra weight in the kNN model. 
+
+Points and field goal attempts (fga) are also strongly related. 
+
+The exploratory tree also support our decision to use **rebounds, blocks, assists and three-point attempts per 36 minutes**. The tree helps us choose features; it does not prove that these are the best possible features for kNN.
 :::
 
 ## Row {height="100px"}
@@ -2197,10 +2558,16 @@ Total rebounds already include offensive and defensive rebounds, so using all th
 04 — MODEL DEVELOPMENT
 :::
 
-## Row {height="260px"}
+## Row {height="360px"}
 
 ::: {.card title="Model Development" width="58%"}
-We use **k-nearest neighbors (k-NN)** to predict the most frequent position among the closest training players. We split by position into roughly **75% training** and **25% testing** data. We standardize the four predictors using the training means and standard deviations so that one statistic does not dominate simply because it has a larger scale.
+We use **k-nearest neighbors (k-NN)** to predict the most frequent position among the closest training players. 
+
+We split by position into roughly **75% training** and **25% testing** data. Recall our class-imbalance observation from Section 1. Do account for this, we will do a stratified split. 
+
+Stratified Split: This means instead of taking a random 75% of the total data set, we will take a random sample of 75% from each class and combine them to create our training and testing data sets. This ensures that the proportion of centers, forwards and guards stays roughly the same in both the training and testing data sets.
+
+We standardize our four predictors using the training means and standard deviations so that a statistic isn't given more importance just because its values are larger but rather only when it should actually carry more weight!
 :::
 
 ::: {.card title="Training and Testing Data" width="25%"}
@@ -2247,13 +2614,13 @@ ggplot(rq5_cv_results, aes(x = k, y = Error)) +
 ::: {.card title="Choosing k" width="37%"}
 We tested **k = 1 to 100** using **10 folds** of the training data. We scaled each validation fold using only the fitting fold's means and standard deviations.
 
-We chose the k with the highest mean balanced accuracy because the three positions are not equally represented.
+We chose the k with the highest **mean balanced accuracy** (lowest balanced error rate) rather than simple accuracy because the three positions are not equally represented (class imbalance).
 
 **Best k: `r rq5_k_best`**
 
 **CV balanced accuracy: `r sprintf("%.2f%%", 100 * max(rq5_cv_results$BalancedAccuracy))`**
 
-The test set was not used to tune k.
+NOTE: The test set was not used to tune k.
 :::
 
 ## Row {height="100px"}
@@ -2262,7 +2629,7 @@ The test set was not used to tune k.
 06 — MODEL EVALUATION & RESULTS
 :::
 
-## Row {height="480px"}
+## Row {height="550px"}
 
 ```{r}
 #| label: rq5-confusion-plot
@@ -2315,10 +2682,16 @@ theme(
 knitr::kable(rq5_by.class, digits = 3)
 ```
 
-- Sensitivity: Percentage of players in a position correctly identified.
-- Specificity: Percentage of players correctly ruled out for that position.
-- Balanced Accuracy (per position): Average of sensitivity and specificity.
-- Overall Balanced Accuracy: Average sensitivity across all three positions.
+<!-- - Sensitivity: Percentage of players in a position correctly identified. -->
+<!-- - Specificity: Percentage of players correctly ruled out for that position. -->
+<!-- - Balanced Accuracy (per position): Average of sensitivity and specificity. -->
+<!-- - Overall Balanced Accuracy: Average sensitivity across all three positions. -->
+
+- **Sensitivity:** Percentage of actual players in a position that we correctly identified
+- **Specificity:** Percentage of players outside a position that we correctly ruled out
+- **Precision:** Percentage of players predicted to belong to a position who actually belong to it
+- **Balanced Accuracy (per position):** Av of sensitivity and specificity for that position
+- **Overall Balanced Accuracy:** Av sensitivity across all three positions, (each position has equal importance)
 :::
 
 <!-- ## Row {height="310px"} -->
@@ -2375,17 +2748,18 @@ k-NN improves balanced accuracy by **`r sprintf("%.2f", 100 * diff(rq5_compariso
 ## Row {height="235px"}
 
 ::: {.card title="What Did We Find?" width="57%"}
-Our model correctly classified **`r sum(rq5_knn_classes == rq5_test_classes)` out of `r length(rq5_test_classes)` players**. Guards were the easiest to identify (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Guard", "Sensitivity"])`), followed by forwards (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Forward", "Sensitivity"])`) and centers (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Center", "Sensitivity"])`).
+Our model correctly classified **`r sum(rq5_knn_classes == rq5_test_classes)` out of `r length(rq5_test_classes)` players**. The sensitivity values show that Guards were the easiest to identify (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Guard", "Sensitivity"])`), forwards next(`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Forward", "Sensitivity"])`) and then centers (`r sprintf("%.1f%%", 100 * rq5_knn.cm$byClass["Class: Center", "Sensitivity"])`).
 
-The model does better than the baseline, so the four statistics do tell us something about position. However, a player's listed position cannot always be determined from their box scores alone.
+This makes sense too since we had very few centers and a surplus of guards.
+
+The model does better than the baseline, so the four statistics do tell us something about position. However, a player's position cannot always be determined from their box scores alone. More investigation and variables are required to make this model more reliable!
 :::
 
 ::: {.card title="Limitations"}
 - Only one season of data was used.
 - There are only **`r sum(rq5_test_classes == "Center")` centers** in the test set.
 - Players with limited minutes were excluded.
-- Initial EDA used the full dataset before the split; later feature analysis used training players only.
-- Box scores do not fully capture a player's role.
+- Box scores probably don't fully capture a player's role.
 :::
 
 # LOG REG {#rq6}
