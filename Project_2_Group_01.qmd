@@ -3130,12 +3130,21 @@ Player-level performance statistics can help distinguish positions, although the
 
 # REFERENCES
 
-## Row {height="255px"}
+## Row
 
 ::: {.card title="Team Contributions" width="42%"}
-**Anya Agrawal:** RQ5 data preparation, EDA, k-NN classification and evaluation.
+**Anya Agrawal** 
 
-**Cheyenne Erickson and Nathaniel Mertz:** Contributions to be completed by the team.
+- Completed kNN Regression and kNN Classification
+- Cleaned and prepared data for both research questions
+- Designed and styled the Quarto dashboard
+- Created the Data Overview and Data Dictionary pages
+- Set up and organized the GitHub repository and README
+- Helped combine everyone's work into the final dashboard
+
+**Cheyenne Erickson** blah blah
+
+**and Nathaniel Mertz** blah blah
 :::
 
 ::: {.card title="References"}
