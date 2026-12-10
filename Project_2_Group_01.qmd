@@ -55,6 +55,8 @@ library(htmltools)
 library(jsonlite)
 library(base64enc)
 library(DT)
+library(tree)
+library(randomForest)
 
 primary_color <- "#293E34"
 secondary_color <- "#526956"
@@ -449,11 +451,579 @@ DT::datatable(
 
 # REG TREE/RF {#rq1}
 
-## Row {height="130px"}
+```{r}
+#| label: rq1-setup
+#| include: false
 
-::: {.card title="Research Question 1"}
-TBD
+# load cleaned data
+wnba_2026_clean <- read.csv(
+  here::here("data", "processed", "player_box_2026_cleaned_V1.csv")
+)
+
+# add eFG_pct
+wnba_2026_clean <- wnba_2026_clean %>%
+  mutate(
+    efg_pct = if_else(
+      field_goals_attempted > 0,
+      (field_goals_made + 0.5 * three_point_field_goals_made) /
+      field_goals_attempted,
+      NA_real_)
+  )
+
+# remove missinf eFG_pct after reason verified
+wnba_player_model <- wnba_2026_clean %>%
+  filter(!is.na(efg_pct))
+
+wnba_player_eda <- wnba_player_model
+
+#split data
+set.seed(4654)
+
+game_ids <- unique(wnba_player_model$game_id)
+stopifnot(!anyNA(game_ids))
+
+train_game_ids <- sample(
+  game_ids,
+  size = floor(0.80 * length(game_ids))
+)
+
+wnba_player_train <- wnba_player_model %>%
+  filter(game_id %in% train_game_ids)
+
+wnba_player_test <- wnba_player_model %>%
+  filter(!(game_id %in% train_game_ids))
+
+# Verify that no game appears in both sets
+stopifnot(
+  length(intersect(wnba_player_train$game_id, wnba_player_test$game_id)) == 0
+)
+
+# Check the number of games and player rows in each set
+bind_rows(
+  wnba_player_train %>% mutate(split = "Training"),
+  wnba_player_test %>% mutate(split = "Test")
+) %>%
+  group_by(split) %>%
+  summarise(games = n_distinct(game_id), player_rows = n(), .groups = "drop")
+```
+
+
+```{r}
+#| label: rq1-build-initial-tree-and-rf
+#| include: false
+
+eFG_pct_formula <- efg_pct ~ minutes + field_goals_attempted +
+                              free_throws_attempted + defensive_rebounds +
+                              assists + turnovers + fouls
+
+#Fit a single classification tree using the training data
+wnba_reg_tree <- tree(eFG_pct_formula, data = wnba_player_train,
+                      mindev = 0.002)
+
+# Fit a random forest using the same predictors and training data
+set.seed(4654)
+wnba_reg_rf <- randomForest(eFG_pct_formula, data = wnba_player_train)
+
+# Print the single tree's splits
+# wnba_reg_tree  # Print the tree splits
+
+#plot tree
+plot(wnba_reg_tree, type = "uniform", lwd = 2)
+text(wnba_reg_tree, cex = 1.3)
+
+# some quick metric tests
+# Predict efg_pct for each player-team row in the same test set
+tree_reg_pred <- predict(wnba_reg_tree, newdata = wnba_player_test)
+rf_reg_pred <- predict(wnba_reg_rf, newdata = wnba_player_test)
+
+# Null model: predict the training-set mean eFG% for every test row
+null_mean <- mean(wnba_player_train$efg_pct)
+null_pred <- rep(null_mean, nrow(wnba_player_test))
+
+actual_efg <- wnba_player_test$efg_pct
+# metrics function
+reg_metrics <- function(pred) {
+  stopifnot(length(pred) == length(actual_efg))
+  error <- actual_efg - pred
+
+  c(
+    RMSE = 100 * sqrt(mean(error^2)),
+    MAE  = 100 * mean(abs(error))
+  )
+}
+
+reg_results <- rbind(
+  "Training-mean baseline" = reg_metrics(null_pred),
+  "Regression tree"        = reg_metrics(tree_reg_pred),
+  "Random forest"          = reg_metrics(rf_reg_pred)
+)
+
+round(reg_results, 2)
+
+```
+
+```{r}
+#| label: rq1-cv-prune-tree
+#| include: false
+
+# remember o.g tree already built called wnba_reg_tree
+# how many nodes does the tree have?
+summary(wnba_reg_tree) # 4 nodes
+
+pruning_path <- tree::prune.tree(wnba_reg_tree)
+train_games <- unique(wnba_player_train$game_id)
+game_index <- match(wnba_player_train$game_id, train_games)
+
+# The fitted tree and the fold assignments must use the same training rows
+cv_one_run <- function() {
+  fold_by_game <- sample(rep(1:10, length.out = length(train_games)))
+  fold_by_row <- fold_by_game[game_index]
+
+  fold_dev <- sapply(1:10, \(fold) {
+    fold_train <- wnba_player_train[fold_by_row != fold, ]
+    fold_valid <- wnba_player_train[fold_by_row == fold, ]
+
+    fold_tree <- tree(eFG_pct_formula, data = fold_train, mindev = 0.002)
+
+    if (nrow(fold_tree$frame) == 1L) {
+      dev <- sum((fold_valid$efg_pct - fold_tree$frame$yval[1])^2)
+      return(rep(dev, length(pruning_path$k)))
+    }
+
+    tree::prune.tree(fold_tree, newdata = fold_valid, k = pruning_path$k)$dev
+  })
+
+  list(size = pruning_path$size, dev = rowSums(fold_dev))
+}
+
+# 50 runs, each with a new random split of games into 10 folds
+set.seed(4654)
+wnba_cv <- map(1:50, \(r) cv_one_run())
+
+# Average CV deviance for each size
+wnba_dev <- tibble(size = wnba_cv[[1]]$size, cv_dev = rowMeans(sapply(wnba_cv, \(cv) cv$dev))
+)
+# Choose the lowest average CV deviance, favoring fewer leaves on a tie
+wnba_size <- min(wnba_dev$size[wnba_dev$cv_dev == min(wnba_dev$cv_dev)])
+
+wnba_dev
+wnba_size
+
+
+#prune the tree
+wnba_reg_tree_pruned <- prune.tree(wnba_reg_tree, best = wnba_size)
+
+# requirement 1: show prunned tree itself
+plot(wnba_reg_tree_pruned, type = "uniform", lwd = 2)
+text(wnba_reg_tree_pruned, pretty = 0, cex = 1.0)
+
+```
+## Row {height="250px"}
+
+::: {.card width="70%"}
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 40px; text-align: center; padding: 20px; border-radius: 5px;"}
+**Which usage and workload cutoffs does a regression tree identify when predicting player-game effective field-goal percentage without using points, and how much does a random forest reduce prediction error on held-out games?**
 :::
+:::
+
+## Row {height="150px"}
+
+::: {.card title="Model Overview"}
+
+We use **player-game box scores** to estimate **effective field-goal percentage** from seven workload and activity measures. On the same 71 held-out games, we compare the pruned regression tree and tuned random forest with a baseline that predicts the training-set mean eFG% for every player-game.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+01 — DATA PREPARATION
+
+:::
+
+## Row
+
+::: {.card title="WNBA Player Box Scores" width="28%"}
+
+We started with **8,593 player-game records** covering **245 athletes**
+across **127 game dates** in the 2026 WNBA regular season and postseason.
+
+**Each row represents one player in one game**. The box scores include
+minutes, shooting attempts and makes, and other game statistics. This
+lets us **calculate effective field-goal percentage (eFG%)** for each
+player-game.
+
+:::
+
+::: {.card title="Cleaned Fields" width="34%"}
+
+- Converted `game_date` to a date and checked that `game_date_time` used a consistent format.
+- Labeled `season_type` as **Regular Season** (2) or **Postseason** (3).
+- Treated `home_away` and `athlete_position_name` as categorical variables. Position categories were **Guard**, **Forward**, and **Center**.
+- Converted the true/false fields `did_not_play`, `starter`, `ejected`, `active`, and `team_winner` to categorical variables.
+
+:::
+
+::: {.card title="Checks and Missing Data" width="38%"}
+
+- Verified that each player ID and team ID mapped consistently to one name.
+- Found no duplicate rows or duplicate player-game combinations.
+- **Traced all missing box-score counting stats** to **1,537 did-not-play records**, which we kept in the shared data set so each analysis could apply its own eligibility rules. **Minutes** were **missing in 9** additional records.
+- Kept second-chance field-goal percentage missing when there were zero second-chance attempts, since the percentage was undefined.
+
+:::
+
+## Row
+
+::: {.card title="Regression Sample" width="50%"}
+
+We checked the shooting fields for all **2,009 player-game records
+with undefined eFG% (23.4%)**.
+
+- **472** had **zero field-goal attempts**. We verified that both
+  field goals made and three-pointers made were also zero.
+- **1,537** had **missing values** for field-goal attempts, field goals made, and three-pointers made.
+
+We **excluded** these records from the regression sample, leaving
+**6,584 player-games**. Players who attempted a shot and missed
+every attempt stayed in the sample with an eFG% of **0%**.
+
+:::
+
+::: {.card title="How We Calculated eFG%" width="50%"}
+
+**Effective field-goal percentage (eFG%)** accounts for the extra point
+earned on a made three-pointer. Field goals made already include
+three-pointers, so the formula adds half a make for each made three.
+**Free throws are excluded.**
+
+$$
+\mathrm{eFG}\% =
+\frac{\text{Field goals made} + 0.5 \times \text{Three-pointers made}}
+     {\text{Field-goal attempts}}
+\times 100
+$$
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+02 — EXPLORATORY DATA ANALYSIS
+
+:::
+
+
+
+## Row{height="520x"}
+
+```{r}
+#| label: rq1-eda
+#| title: Player-Game eFG% by Workload and Box-Score Activity
+#| fig-width: 11
+#| fig-height: 4.5
+
+activity_bin <- function(x) {
+  cut(x, breaks = c(-Inf, 0, 1, 2, Inf),
+      labels = c("0", "1", "2", "3+"))
+}
+
+wnba_player_eda %>%
+  transmute(
+    efg_pct,
+    `Minutes` = cut(minutes, c(0, 10, 20, 30, Inf),
+                    labels = c("0–10", ">10–20", ">20–30", ">30"),
+                    include.lowest = TRUE),
+    `FG attempts` = cut(field_goals_attempted, c(0, 3, 7, 12, Inf),
+                        labels = c("1–3", "4–7", "8–12", "13+")),
+    `FT attempts` = cut(free_throws_attempted, c(-Inf, 0, 2, 5, Inf),
+                        labels = c("0", "1–2", "3–5", "6+")),
+    `Defensive rebounds` = activity_bin(defensive_rebounds),
+    `Assists` = activity_bin(assists),
+    `Turnovers` = activity_bin(turnovers),
+    `Fouls` = activity_bin(fouls)
+  ) %>%
+  pivot_longer(-efg_pct, names_to = "stat", values_to = "group") %>%
+  filter(!is.na(group)) %>%
+  mutate(stat = factor(stat, levels = unique(stat))) %>%
+  ggplot(aes(group, efg_pct)) +
+  geom_boxplot(fill = "#293E34", alpha = 0.6, outlier.size = 0.8) +
+  facet_wrap(~ stat, scales = "free_x", ncol = 4) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    x = NULL, y = "Player-game eFG%"
+  ) +
+  dashboard_theme +
+  theme(
+    strip.text = element_text(size = 14),
+    axis.text = element_text(size = 12),
+    axis.title.y = element_text(size = 13)
+  )
+```
+## Row {.flow}
+
+::: {.card title="What We Notice" width="45%"}
+
+These show the selected predictors of player-game eFG%:  minutes,field-goal attempts, free-throw attempts, defensive rebounds, assists, turnovers, and fouls
+
+- The lowest minutes and field-goal attempt groups had **lower median eFG% and more variability**
+
+- The **median eFG% rose modestly** across free-throw attempt groups
+
+-  Minutes and field-goal attempts were **strongly correlated (r = 0.77)**, so they may capture some of the same workload information.
+
+- The zero-defensive-rebound group had a **lower median eFG%**, and the zero-count groups for defensive rebounds, assists, turnovers, and fouls had **wider spreads**.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+03 — BUILDING AND PRUNING REGRESSION TREE
+
+:::
+
+
+## Row {height="400px"}
+::: {.card title="Regression Tree Before Pruning" width="45%"}
+
+```{r}
+#| label: rq1-plot-tree-before-cvprune
+#| title: Regression Tree Before Pruning
+#| fig-width: 8
+#| fig-height: 4
+
+par(mar = c(1, 1.5, 1, 1.5))
+plot(wnba_reg_tree, type = "uniform", lwd = 2)
+text(wnba_reg_tree, pretty=0, cex = 1.4)
+```
+:::
+
+::: {.card title="Regression Tree After CV Pruning" width="45%"}
+
+
+```{r}
+#| label: rq1-plot-tree-after-cvprune
+#| title: Regression Tree Before Pruning
+#| fig-width: 8
+#| fig-height: 4
+
+par(mar = c(1, 1.5, 1, 1.5))
+plot(wnba_reg_tree_pruned, type = "uniform", lwd = 2)
+text(wnba_reg_tree_pruned, pretty = 0, cex = 1.4)
+```
+:::
+
+## Row {.flow}
+
+::: {.card title="How We Chose Pruned Tree Size"}
+
+To select the regression tree size, we performed **10-fold cross-validation 50 times** on the training data, keeping all player observations from the same game in the same fold. We averaged the cross-validation deviance for each candidate tree size across the 50 runs. The tree with **two terminal nodes (one split) had the lowest average cross-validation deviance (459.16)**, so we pruned the full tree to two leaves.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+04 — TUNING RANDOM FOREST AND VARIABLE IMPORTANCE
+
+:::
+
+## Row {height="400px"}
+
+```{r}
+#| label: rq1-tuning-mtry-with-oob
+#| title: Tuning Random Forest using the mtry() parameter and out-of-bag MSE
+#| fig-width: 11
+#| fig-height: 4.5
+
+set.seed(4654)
+
+mtry_grid <- 1:7
+
+oob_by_mtry <- map(mtry_grid, \(m) {
+  fit <- randomForest(eFG_pct_formula, data = wnba_player_train, mtry = m, ntree = 200)
+  tibble(mtry = m, oob_error = tail(fit$mse, 1)) # OOB error after the last tree
+}) |> list_rbind()
+
+knitr::kable(
+  oob_by_mtry,
+  col.names = c("mtry", "OOB MSE"),
+  digits = 5,
+)
+```
+
+
+::: {.card title="Selected mtry"}
+
+::: {style="text-align: center; padding: 24px 0 16px;"}
+<span style="font-size: 42px; color: #293E34;">**mtry = 1**</span>
+
+**Lowest OOB MSE · 0.08667 with `mtry` = 1**
+:::
+
+To select mtry, we **fitted regression forests with values from 1 to 7** on the training data and **compared their out-of-bag mean squared errors**. The **lowest OOB MSE was 0.08667 at mtry = 1**, so we selected that value for the final random forest.
+
+:::
+
+## Row {.flow}
+
+::: {.card title="Random Forest Variable Importance Plot"}
+
+```{r}
+#| label: rq1-rf-var-importance-plot
+#| title: Random Forest Variable Importance Plot
+#| fig-width: 11
+#| fig-height: 3.5
+
+set.seed(4654)
+# plot random forest using chosen mtry
+final_reg_rf <- randomForest(eFG_pct_formula, data = wnba_player_train, mtry = 1, ntree = 200, importance = TRUE)
+
+#variable importance plot
+imp <- importance(final_reg_rf, type = 1, scale = FALSE) |> as.data.frame() |> rownames_to_column("variable") |> rename(IncMSE = `%IncMSE`)
+
+ggplot(imp, aes(x = IncMSE, y = fct_reorder(variable, IncMSE))) + geom_col(fill = "#293E34") +
+  scale_y_discrete(labels = c(
+    "field_goals_attempted" = "Field Goals Attempted",
+    "minutes" = "Minutes",
+    "free_throws_attempted" = "Free Throws Attempted",
+    "assists" = "Assists",
+    "defensive_rebounds" = "Defensive Rebounds",
+    "turnovers" = "Turnovers",
+    "fouls" = "Fouls"
+  )) +
+  labs(x = "Increase in OOB MSE When Variable is shuffled", y = NULL) + theme_minimal()
+```
+**Field-goal attempts and minutes** were nearly tied for first. Shuffling either caused the largest increase in out-of-bag prediction error. The pruned tree kept only minutes, splitting at 16.5 minutes. Minutes and field-goal attempts were strongly correlated (r = 0.77), suggesting they capture some of the same workload information.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+05 — MODEL EVALUATION AND COMPARISON
+
+:::
+
+## Row {.flow}
+
+::: {.card title="Test-Set Performance Comparison"}
+
+
+```{r}
+#| label: rq1-tree-rf-metric-comparison
+#| results: asis
+
+
+# already calculated predictions for null model:
+# Null model: predict the training-set mean eFG% for every test row
+
+# null_mean <- mean(wnba_player_train$efg_pct)
+# null_pred <- rep(null_mean, nrow(wnba_player_test))
+
+# predictions for pruned tree and tuned random forest: 
+# named of fits: (wnba_reg_tree_pruned) and (final_reg_rf)
+set.seed(4654)
+tree_reg_final_pred <- predict(wnba_reg_tree_pruned, newdata = wnba_player_test)
+rf_reg_final_pred <- predict(final_reg_rf, newdata = wnba_player_test)
+
+actual_efg <- wnba_player_test$efg_pct
+# metrics function with R squared
+reg_metrics <- function(pred) {
+  stopifnot(length(pred) == length(actual_efg))
+  error <- actual_efg - pred
+
+  c(
+    RMSE = 100 * sqrt(mean(error^2)),
+    MAE  = 100 * mean(abs(error)),
+    R_Squared = 1 - sum(error^2) / sum((actual_efg - mean(actual_efg))^2)
+  )
+}
+
+reg_results <- data.frame(
+  Model = c("Baseline Null",
+            "Pruned Regression Tree",
+            "Tuned Random Forest"),
+  
+  RMSE = c(reg_metrics(null_pred)[1],
+           reg_metrics(tree_reg_final_pred)[1],
+           reg_metrics(rf_reg_final_pred)[1]),
+  
+  MAE = c(reg_metrics(null_pred)[2],
+          reg_metrics(tree_reg_final_pred)[2],
+          reg_metrics(rf_reg_final_pred)[2]),
+  
+  R_Sqaured = c(reg_metrics(null_pred)[3],
+                reg_metrics(tree_reg_final_pred)[3],
+                reg_metrics(rf_reg_final_pred)[3])
+)
+
+#round for dashboard / might be better as knitter table? not sure
+reg_results[-1] <- round(reg_results[-1], 3)
+
+metric_table <- kable(
+  reg_results,
+  format = 'html',
+  col.names = c("Model", "RMSE", "MAE", "R Squared"),
+  align = c("l", "c", "c", "c"),
+  digits = 3,
+  table.attr = 'class="table table-striped align-middle" style="width: 100%; height: 340px; margin: 0;"'
+)
+cat("\n```{=html}\n", as.character(metric_table), "\n```\n\n", sep = "")
+
+```
+
+:::
+
+
+
+::: {.card title="Report"}
+
+**Tree vs. Forest**
+
+The tuned forest had slightly lower test MAE (**22.63 vs. 22.83**), a
+gain of **0.20 eFG percentage points**. The pruned tree is easier to
+explain. It predicts **42.8% eFG below 16.5 minutes** and **52.0% at or
+above it**.
+
+**Performance vs. Baseline**
+
+On **71 held-out games**, both models slightly beat the baseline,
+which predicted the training-set mean eFG% for every player-game.
+The forest had the lowest MAE, **0.38 eFG percentage points** below
+the baseline.
+
+:::
+
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+05 — CONSULUSIONS
+
+:::
+
+## Row {height="400px"}
+
+**Limitation.** The analysis covers player-games with at least one recorded
+field-goal attempt and a calculable eFG%.
+
+Of the seven candidate predictors, the **pruned tree retained only minutes
+played**. It predicted **42.8% eFG below 16.5 minutes** and **52.0% at or
+above it**. On the same 71 held-out games, the tuned forest reduced MAE
+from **22.830 to 22.627 eFG percentage points**, a gain of **0.203 points**.
+Both models slightly improved on the training-mean baseline.
+
+Players who played at least 16.5 minutes tended to shoot more efficiently
+in our data. Still, even the random forest missed a player’s actual eFG%
+by about **23 percentage points** on average, so shooting efficiency was
+hard to predict for any one player in a given game.
 
 # MULT LIN REG {#rq2}
 
@@ -2138,11 +2708,728 @@ Playing time alone is a strong predictor of scoring, and adding more predictors 
 
 # CLASS TREE/RF {#rq4}
 
-## Row {height="130px"}
+## Row {height="250px"}
 
-::: {.card title="Research Question 4"}
-TBD
+::: {.card width="70%"}
+::: {style="background-color: #A3824E; color: #FFFDF7; font-size: 40px; text-align: center; padding: 20px; border-radius: 5px;"}
+**Can we predict whether a team will win or lose its next game based on differences in performance statistics averaged over the previous five games for the team and its opponent?**
 :::
+:::
+
+## Row
+::: {.card}
+::: {style="font-size: 20px; text-align: center;"}
+We use a **pruned tree** and a **tuned random forest** to predict wins before tip-off. Both use team-minus-opponent differences in five-game rolling averages and shooting percentages, plus home/away status. We compare both models with a majority-class baseline on the same test set.
+:::
+:::
+
+```{r}
+#| label: rq4-setup
+#| include: false
+
+# Load the aggregated player dataset
+wnba_2026_clean <- read.csv(here("data", "processed",
+                          "player_box_2026_cleaned_V1.csv"))
+
+wnba_2026_clean$team_winner <- as.factor(wnba_2026_clean$team_winner)
+
+# new data set aggregated player statistics by team and game
+
+# Columns to aggregate by summation
+sum_cols <- c(
+  "minutes",
+  "field_goals_made",
+  "field_goals_attempted",
+  "three_point_field_goals_made",
+  "three_point_field_goals_attempted",
+  "free_throws_made",
+  "free_throws_attempted",
+  "offensive_rebounds",
+  "defensive_rebounds",
+  "rebounds",
+  "assists",
+  "steals",
+  "blocks",
+  "turnovers",
+  "fouls",
+  "points",
+  "sc_fga",
+  "sc_fgm",
+  "sc_fg3a",
+  "sc_fg3m",
+  "sc_fta",
+  "sc_ftm",
+  "sc_fg_pts",
+  "sc_ft_pts",
+  "sc_pts",
+  "sc_ast"
+)
+
+# Aggregate player-level statistics to team-level statistics
+wnba_team_2026 <- wnba_2026_clean %>%
+  group_by(game_id, team_id) %>%
+  summarise(
+    season = first(season),
+    season_type = first(season_type),
+    game_date = first(game_date),
+    team_display_name = first(team_display_name),
+    opponent_team_id = first(opponent_team_id),
+    home_away = first(home_away),
+    team_winner = first(team_winner),
+    team_score = first(team_score),
+    opponent_team_score = first(opponent_team_score),
+
+    across(all_of(sum_cols),
+           ~ if (all(is.na(.x))) NA_real_ else sum(.x, na.rm = TRUE)),
+
+    .groups = "drop"
+  )
+
+
+# team-level shooting percentages
+wnba_team_2026 <- wnba_team_2026 %>%
+  mutate(
+    efg_pct = if_else(
+      field_goals_attempted > 0,
+      (field_goals_made + 0.5 * three_point_field_goals_made) /
+      field_goals_attempted,
+      NA_real_),
+    
+    fg_pct = field_goals_made / field_goals_attempted,
+
+    three_point_pct = three_point_field_goals_made /
+                      three_point_field_goals_attempted,
+
+    ft_pct = ifelse(free_throws_attempted > 0,
+                    free_throws_made / free_throws_attempted,
+                    NA_real_),
+
+    sc_fg_pct = ifelse(sc_fga > 0,
+                       sc_fgm / sc_fga,
+                       NA_real_)
+  )
+
+prior_five_sum <- function(x) {
+  # A team needs five prior games plus the game being predicted
+  if (length(x) <= 5L) {
+    return(rep(NA_real_, length(x)))
+  }
+
+  rolling_sum <- stats::filter(x, rep(1, 5), sides = 1)
+  dplyr::lag(as.numeric(rolling_sum))
+}
+
+# Calculate each team's previous five-game statistics
+wnba_history <- wnba_team_2026 %>%
+  mutate(game_date = as.Date(game_date)) %>%
+  group_by(team_id) %>%
+  arrange(game_date, game_id, .by_group = TRUE) %>%
+  mutate(
+    previous_game_date = lag(game_date),
+
+    last5_efg_pct =
+      (prior_five_sum(field_goals_made) +
+         0.5 * prior_five_sum(three_point_field_goals_made)) /
+      prior_five_sum(field_goals_attempted),
+
+    last5_defensive_rebounds =
+      prior_five_sum(defensive_rebounds) / 5,
+
+    last5_assists =
+      prior_five_sum(assists) / 5,
+
+    last5_turnovers =
+      prior_five_sum(turnovers) / 5,
+
+    last5_steals =
+      prior_five_sum(steals) / 5,
+
+    last5_three_point_pct =
+      prior_five_sum(three_point_field_goals_made) /
+      na_if(prior_five_sum(three_point_field_goals_attempted), 0)
+  ) %>%
+  ungroup()
+
+# Create opponent statistics for matching by game
+opponent_stats <- wnba_history %>%
+  select(
+    game_id,
+    opponent_id = team_id,
+    opponent_last5_efg_pct = last5_efg_pct,
+    opponent_last5_defensive_rebounds = last5_defensive_rebounds,
+    opponent_last5_assists = last5_assists,
+    opponent_last5_turnovers = last5_turnovers,
+    opponent_last5_steals = last5_steals,
+    opponent_last5_three_point_pct = last5_three_point_pct
+  )
+
+# filtering, plus opponent comparisons
+wnba_model <- wnba_history %>%
+  filter(
+    previous_game_date < game_date,
+    !is.na(last5_efg_pct),
+    !is.na(last5_steals),
+    !is.na(last5_three_point_pct),
+    !is.na(home_away)
+  ) %>%
+
+  # Match opponent using the same game_id but a different team_id
+  left_join(
+    opponent_stats,
+    by = "game_id"
+  )  %>%
+  filter(team_id != opponent_id) %>%
+
+  # Calculate team minus opponent differences
+  mutate(
+    last5_efg_diff =
+      last5_efg_pct - opponent_last5_efg_pct,
+
+    last5_defensive_rebounds_diff =
+      last5_defensive_rebounds -
+      opponent_last5_defensive_rebounds,
+
+    last5_assists_diff =
+      last5_assists - opponent_last5_assists,
+
+    last5_turnovers_diff =
+      last5_turnovers - opponent_last5_turnovers,
+
+    last5_steals_diff =
+      last5_steals - opponent_last5_steals,
+
+    last5_three_point_pct_diff =
+      last5_three_point_pct - opponent_last5_three_point_pct,
+
+    team_winner = factor(team_winner),
+    home_away = factor(home_away)
+  ) %>%
+  
+  # # Keep only observations with complete opponent-relative predictors
+  filter(
+    if_all(ends_with("_diff"), ~ !is.na(.x))
+  )
+
+#split data
+# Count each matchup once when choosing the cutoff date
+games_by_date <- wnba_model %>%
+  distinct(game_id, game_date) %>%
+  count(game_date, name = "games") %>%
+  arrange(game_date) %>%
+  # Calculate the share of all eligible games played through each date
+  mutate(train_share = cumsum(games) / sum(games))
+
+# Pick the date that gets closest to 70% of games in training
+cutoff <- games_by_date$game_date[
+  which.min(abs(games_by_date$train_share - 0.70))
+]
+
+train_id <- which(wnba_model$game_date <= cutoff)
+wnba_train <- wnba_model[train_id, ]
+wnba_test  <- wnba_model[-train_id, ]
+
+# Print the cutoff and the number of distinct matchups in each set cutoff
+cutoff
+n_distinct(wnba_train$game_id)
+n_distinct(wnba_test$game_id)
+
+#building trees
+win_formula <- team_winner ~
+  last5_efg_diff +
+  last5_defensive_rebounds_diff +
+  last5_assists_diff +
+  last5_turnovers_diff +
+  last5_steals_diff +
+  last5_three_point_pct_diff +
+  home_away
+  
+
+#Fit a single classification tree using the training data
+wnba_tree <- tree(win_formula, data = wnba_train)
+
+# Fit a random forest using the same predictors and training data
+set.seed(4654)
+wnba_rf <- randomForest(win_formula, data = wnba_train)
+
+# Print the single tree's splits
+wnba_tree  # Print the tree splits
+
+# Predict win or loss for each team row in the same test set
+tree_pred <- predict(wnba_tree, newdata = wnba_test, type = "class")
+rf_pred <- predict(wnba_rf, newdata = wnba_test)
+
+# Calculate the proportion of test rows each model classified correctly
+rf_accuracy <- mean(tree_pred == wnba_test$team_winner)
+tree_accuracy <- mean(rf_pred == wnba_test$team_winner)
+
+# confusion matrices
+cm_rf <- confusionMatrix(
+  data = rf_pred,
+  reference = wnba_test$team_winner
+)
+cm_rf
+cm_rf$byClass["Balanced Accuracy"]
+
+cm_tree <- confusionMatrix(
+  data = tree_pred,
+  reference = wnba_test$team_winner
+)
+cm_tree
+cm_tree$byClass["Balanced Accuracy"]
+
+# no information rate / baseline
+nir <- max(prop.table(table(wnba_test$team_winner)))
+
+# compare nir to accuracy on both models
+c(RF_Accuracy = rf_accuracy, Tree_Accuracy = tree_accuracy,  No_Information_Rate = nir)
+
+#cv pruning tree
+summary(wnba_tree) # 8 nodes
+
+# perform 10 fold CV, repeat 50 times and average
+set.seed(4654)
+wnba_cv <- map(1:50, \(r) cv.tree(wnba_tree, K = 10)) # 50 runs, each with a new random split into 10 folds
+# average CV deviance for each size
+wnba_dev <- tibble(size = wnba_cv[[1]]$size, cv_dev = rowMeans(sapply(wnba_cv, \(cv) cv$dev)))
+wnba_size <- wnba_dev$size[which.min(wnba_dev$cv_dev)] # size with the lowest average CV deviance
+
+wnba_dev
+#print prunned tree size 4
+wnba_size
+
+
+#prune the tree
+wnba.pruned <- prune.tree(wnba_tree, best = wnba_size)
+
+# requirement 1: show prunned tree itself
+plot(wnba.pruned, type = "uniform", lwd = 2)
+text(wnba.pruned, cex = 1.4, digits = 3) # leaf means to 3 significant digits
+
+# copying plot to make better labels without changing data
+tree_plot <- wnba.pruned
+
+# Shorten predictor names in the plotted labels
+tree_plot$frame$var <- sub(
+  "last5_turnovers_diff",
+  "Turnover difference",
+  tree_plot$frame$var,
+  fixed = TRUE
+)
+
+tree_plot$frame$var <- sub(
+  "home_away",
+  "Home/Away",
+  tree_plot$frame$var,
+  fixed = TRUE
+)
+
+#tuning random forest
+# remember current fit is called rf_pred
+set.seed(4654)
+
+mtry_grid <- 1:7
+
+oob_by_mtry <- map(mtry_grid, \(m) {
+  fit <- randomForest(win_formula, data = wnba_train, mtry = m, ntree = 200)
+  tibble(mtry = m, oob_error = tail(fit$err.rate[, "OOB"], 1)) # OOB error after the last tree
+}) |> list_rbind()
+oob_by_mtry
+
+# Find the most common class in the training data
+majority_class <- names(which.max(table(wnba_train$team_winner))) #false
+
+nir_pred <- factor(
+  rep(majority_class, nrow(wnba_test)),
+  levels = levels(wnba_train$team_winner)
+)
+
+# Calculate test accuracy
+nir_accuracy <- mean(nir_pred == wnba_test$team_winner)
+
+majority_class
+nir_accuracy
+
+# Predictions from the pruned tree
+tree_pred <- predict(
+  wnba.pruned,
+  newdata = wnba_test,
+  type = "class"
+)
+```
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+01 — EXPLORATORY DATA ANLYSIS
+
+:::
+
+## Row{height="520x"}
+
+```{r}
+#| label: rq4-eda
+#| title: Team-game statistics by outcome
+#| fig-width: 11
+#| fig-height: 4.5
+
+stat_labels <- c(
+  efg_pct = "Effective FG%",
+  three_point_pct = "3-Point FG%",
+  defensive_rebounds = "Defensive rebounds",
+  assists = "Assists",
+  turnovers = "Turnovers",
+  steals = "Steals"
+)
+
+wnba_team_2026 %>%
+  mutate(outcome = factor(team_winner, c("false", "true"), c("Loss", "Win"))) %>%
+  filter(!is.na(outcome)) %>%
+  pivot_longer(all_of(names(stat_labels)), names_to = "stat", values_to = "value") %>%
+  filter(is.finite(value)) %>%
+  mutate(stat = factor(stat, levels = names(stat_labels), labels = stat_labels)) %>%
+  ggplot(aes(value, fill = outcome)) +
+  geom_density(alpha = 0.4, linewidth = 0.35) +
+  facet_wrap(~ stat, ncol = 3, scales = "free") +
+  scale_fill_manual(values = c(Loss = "red", Win = "blue")) +
+  labs(
+       x = NULL, y = "Density", fill = "Game outcome") +
+  theme(legend.position = "bottom") + 
+  theme_minimal()
+
+```
+
+## Row {height="100px"}
+
+I explored a wider range of box-score stats and compared their distributions for wins and losses. The six shown here were among those with the **clearest differences**, especially the two shooting percentages. That helped me decide which stats to carry into the pregame model.
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+02 — PREPARING MODELING DATA
+
+:::
+
+## Row {.flow}
+
+::: {.card title="Preparing the Modeling Data" width="60%"}
+
+We used **one row per team per game**. For each matchup, we averaged
+defensive rebounds, assists, turnovers, and steals over each team's
+previous five games and calculated shooting percentages from the totals
+over that same window. We matched opponents by game ID and subtracted
+the opponent's values from the team's. We also included home/away status.
+
+Of **708 team-game rows**, we excluded **77** because the team lacked
+five prior games and **7 more** because its opponent lacked that history.
+That left **624 team-game rows across 312 complete matchups**.
+
+:::
+
+::: {.card title="Training and Test Split" width="45%"}
+
+```{r}
+#| label: rq4-train-test-split
+#| fig-width: 6
+#| fig-height: 1.4
+
+rq4_split <- tibble(
+  split = c("Training", "Test"),
+  games = c(218, 94)
+) %>%
+  mutate(
+    share = games / sum(games),
+    end = cumsum(share),
+    start = end - share,
+    midpoint = (start + end) / 2,
+    team_game_rows = 2 * games,
+    label = sprintf(
+      "%s\n%d games (%.0f%%)\n%d team-game rows",
+      split, games, 100 * share, team_game_rows
+    )
+  )
+
+ggplot(rq4_split) +
+  geom_rect(aes(xmin = start, xmax = end, ymin = 0, ymax = 1,
+                fill = split)) +
+  geom_text(aes(x = midpoint, y = 0.5, label = label),
+            color = "white", fontface = "bold", size = 4.2) +
+  scale_fill_manual(values = c(Training = "#293E34", Test = "#A3824E")) +
+  scale_x_continuous(expand = expansion(mult = 0)) +
+  theme_void() +
+  theme(legend.position = "none")
+```
+
+Training used games through **August 15, 2026**. Testing used the
+games played after that date. Both teams from each game stayed together.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+03 — BUILDING AND PRUNING REGRESSION TREE
+
+:::
+
+## Row {height="400px"}
+::: {.card title="Regression Tree After Pruning" width="45%"}
+
+```{r}
+#| label: rq4-plot-tree-before-cvprune
+#| title: Regression Tree Before Pruning
+#| fig-width: 8
+#| fig-height: 4
+
+par(mar = c(1, 1.5, 1, 1.5))
+plot(tree_plot, type = "uniform", lwd = 2)
+text(tree_plot, pretty = 0, cex = 1.4)
+```
+:::
+
+::: {.card title="Interpretation of Pruned Tree"}
+
+**Turnover difference** is the team’s average turnovers per game over its
+previous five games minus its opponent’s average over its own previous
+five games. Negative values mean the team committed fewer turnovers.
+
+| Split | Left branch | Right branch |
+|:--|:--|:--|
+| **Turnover difference < −5** | More than 5 fewer turnovers per game | Difference of −5 or higher |
+| **Turnover difference < +5** | Difference from −5 up to, but below, +5 | At least 5 more turnovers per game |
+| **Playing away?** | Away | Home |
+
+The second turnover split applies only to teams that went right at the
+first split.
+
+:::
+
+## Row {.flow}
+
+::: {.card title="How We Chose Pruned Tree Size"}
+
+```{r}
+#| label: rq4-select-prune-size
+#| fig-width: 8
+#| fig-height: 4
+
+wnba_dev %>%
+  mutate(Selected = if_else(cv_dev == min(cv_dev), "Yes", "")) %>%
+  knitr::kable(
+    col.names = c("Terminal Leaves", "Average CV Deviance", "Selected"),
+    align = c("c", "r", "c"),
+    digits = 1
+  )
+```
+
+To select the optimal tree size, we performed **10-fold cross-validation 50 times** on the training data and **averaged the CV deviance** for each candidate tree size across all 50 runs. The tree with **4 terminal nodes (leaves) had the lowest average CV deviance** and was therefore selected for pruning.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+04 — TUNING RANDOM FOREST AND VARIABLE IMPORTANCE
+
+:::
+
+## Row {height="400px"}
+
+```{r}
+#| label: rq4-tuning-mtry-with-oob-error
+#| title: Tuning Random Forest using the mtry() parameter and out-of-bag Error Rate
+#| fig-width: 11
+#| fig-height: 4.5
+#| 
+knitr::kable(
+  oob_by_mtry,
+  col.names = c("mtry", "OOB Error Rate"),
+  digits = 5,
+)
+
+```
+
+::: {.card title="Selected mtry"}
+
+::: {style="text-align: center; padding: 24px 0 16px;"}
+<span style="font-size: 42px; color: #293E34;">**mtry = 1**</span>
+
+**Lowest OOB Error Rate · 39.45% at `mtry = 2`**
+:::
+
+To select the optimal mtry parameter, we **fitted random forests using values from 1 to 7** on the training data and **compared their out-of-bag (OOB) misclassification errors**. The **lowest OOB error was 39.45%, obtained with mtry = 2**. Therefore, we **selected mtry = 2** for the final random forest model.
+
+:::
+
+## Row {.flow}
+
+::: {.card title="Random Forest Variable Importance Plot"}
+
+```{r}
+#| label: rq4-rf-var-importance-plot
+#| title: Random Forest Variable Importance Plot
+#| fig-width: 11
+#| fig-height: 3.5
+
+# plot random forest using chosen mtry
+set.seed(4654)
+final_rf <- randomForest(win_formula, data = wnba_train, mtry = 2, ntree = 200, importance = TRUE)
+
+#variable importance plot
+imp <- importance(final_rf, type = 1, scale = FALSE) |> as.data.frame() |> rownames_to_column("variable") |> rename(DecreaseAccuracy = MeanDecreaseAccuracy)
+
+ggplot(imp, aes(x = DecreaseAccuracy, y = fct_reorder(variable, DecreaseAccuracy))) + geom_col(fill = "#293E34") +
+  scale_y_discrete(labels = c(
+    "last5_turnovers_diff" = "Turnovers",
+    "last5_three_point_pct_diff" = "Three-Point FG%",
+    "home_away" = "Home/Away",
+    "last5_efg_diff" = "Effective FG%",
+    "last5_steals_diff" = "Steals",
+    "last5_assists_diff" = "Assists",
+    "last5_defensive_rebounds_diff" = "Defensive Rebounds"
+  )) +
+  labs(x = "Decrease in OOB Accuracy When Variable is shuffled", y = NULL, title = "Random Forest Variable Importance") + theme_minimal()
+
+```
+**Turnover difference** ranked first in the random forest. Shuffling it caused the largest drop in out-of-bag accuracy. Three-point shooting percentage difference and home/away status ranked next. The pruned tree used turnover difference and home/away status, while the forest also drew on three-point shooting.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+05 — MODEL EVALUATION AND COMPARISON
+
+:::
+
+## Row {.flow}
+
+::: {.card title="Test-Set Performance Comparison of Pruned Tree and Tuned Random Forest Models"}
+
+
+
+```{r}
+#| label: rq4-tree-rf-metric-comparison
+#| results: asis
+
+# I already calculated predictions on test data for pruned tree
+# Predictions from the pruned tree in above code:
+# tree_pred <- predict(
+#   wnba.pruned,
+#   newdata = wnba_test,
+#   type = "class"
+# )
+
+# baseline also calculated earlier as:
+# majority_class <- names(which.max(table(wnba_train$team_winner))) #false
+
+# nir_pred <- factor(
+#   rep(majority_class, nrow(wnba_test)),
+#   levels = levels(wnba_train$team_winner)
+# )
+
+# nir_accuracy <- mean(nir_pred == wnba_test$team_winner)
+
+# majority_class
+# nir_accuracy
+
+# get predictions for tuned random forest
+forest_pred <- predict(
+  final_rf,
+  newdata = wnba_test,
+  type = "class"
+)
+
+# confusion matrix for all three models: pruned tree, tuned rf, baseline
+cm_nir <- confusionMatrix(
+  nir_pred, wnba_test$team_winner, positive = "true"
+)
+
+cm_tree <- confusionMatrix(
+  tree_pred, wnba_test$team_winner, positive = "true"
+)
+
+cm_forest <- confusionMatrix(
+  forest_pred, wnba_test$team_winner, positive = "true"
+)
+
+# combine metrics into one table
+# dont need balanced accuracy since classes are balanced in test
+model_comparison <- data.frame(
+  Model = c(
+    "No-Information Rule",
+    "Pruned Classification Tree",
+    "Tuned Random Forest"
+  ),
+  Accuracy = c(
+    cm_nir$overall["Accuracy"],
+    cm_tree$overall["Accuracy"],
+    cm_forest$overall["Accuracy"]
+  ),
+  Sensitivity = c(
+    cm_nir$byClass["Sensitivity"],
+    cm_tree$byClass["Sensitivity"],
+    cm_forest$byClass["Sensitivity"]
+  ),
+   Specificity = c(
+    cm_nir$byClass["Specificity"],
+    cm_tree$byClass["Specificity"],
+    cm_forest$byClass["Specificity"]
+  ))
+
+#round for dashboard / might be better as knitter table? not sure
+model_comparison[-1] <- round(model_comparison[-1], 3)
+
+metrics_table <- knitr::kable(
+  model_comparison,
+  format = "html",
+  col.names = c("Model", "Accuracy", "Sensitivity", "Specificity"),
+  align = c("l", "c", "c", "c"),
+  digits = 3,
+  table.attr = 'class="table table-striped" style="width: 100%; height: 340px; margin: 0;"'
+)
+
+cat("\n```{=html}\n", as.character(metrics_table), "\n```\n\n", sep = "")
+
+```
+
+:::
+
+
+
+::: {.card title="Report"}
+
+**Tree vs. Forest**
+
+The pruned tree had slightly higher test accuracy than the tuned
+forest (**62.2% vs. 61.2%**). The tree also gives a simpler explanation:
+its four leaves use only **turnover difference** and **home/away status**.
+The forest combines 200 trees, making individual predictions harder to trace.
+
+
+**Performance vs. Baseline**
+
+Both models beat the **50.0% majority-class baseline** on the held-out
+games. Accuracy improved by **12.2 percentage points** for the tree
+and **11.2 percentage points** for the forest.
+
+:::
+
+## Row {height="100px"}
+
+::: {.card .section-header expandable="false"}
+
+05 — CONSULUSIONS
+
+:::
+
+## Row {height="400px"}
+
+Using each team’s last five games relative to its opponent and accounting for home or away status, the pruned tree correctly classified **62.2%** of held-out team-game outcomes and the tuned forest classified **60.1%**. Both beat the **50% majority-class baseline**. The tree’s turnover and home/away rules give analysts a simple way to assess matchups before tip-off. With roughly **four in ten predictions still wrong**, the rules are best used as one input to a pregame assessment.
 
 # kNN CLASS {#rq5}
 
@@ -2671,7 +3958,7 @@ theme(
   panel.grid = element_blank(),
   legend.position = "right",
   legend.direction = "vertical",
-  plot.margin = margin(2, 2, 2, 2)
+  plot.margin = ggplot2::margin(2, 2, 2, 2)
 )
 ```
 
@@ -3142,7 +4429,12 @@ Player-level performance statistics can help distinguish positions, although the
 - Set up and organized the GitHub repository and README
 - Helped combine everyone's work into the final dashboard
 
-**Cheyenne Erickson** blah blah
+**Cheyenne Erickson** 
+
+- prepared and shared a cleaned data set and documentation used as a starting point for each of our analysis. Documentation included initial exploration of data set.
+- Completed the Tree and Random Forest models for both research questions
+- Designed Tree/Random Forest for classification and regression dashboard pages 
+- wrote abstract?
 
 **and Nathaniel Mertz** blah blah
 :::
