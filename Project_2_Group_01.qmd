@@ -138,7 +138,9 @@ This data allows us to explore player performance, identify patterns across posi
 
 **Our Final Datasets**
 
-https://drive.google.com/drive/folders/1QHqu0DXz6PWpebi5TWuNfn9yl6o-xORF?usp=drive_link 
+
+[Download Our Final Datasets (GoogleDrive)](https://drive.google.com/drive/folders/1QHqu0DXz6PWpebi5TWuNfn9yl6o-xORF?usp=drive_link )
+
 
 :::
 
@@ -4435,7 +4437,14 @@ Player-level performance statistics can help distinguish positions, although the
 - Designed Tree/Random Forest for classification and regression dashboard pages 
 - wrote abstract?
 
-**and Nathaniel Mertz** blah blah
+**Nathaniel Mertz** 
+
+- Engineered predictors and conducted exploratory data analysis
+- Performed model selection, cross-validation, and predictive performance evaluation
+- Designed the Linear Regression and Logistic Regression dashboard pages
+- Developed an interactive player prediction tool to compare predicted and actual shooting performance
+
+
 :::
 
 ::: {.card title="References"}
