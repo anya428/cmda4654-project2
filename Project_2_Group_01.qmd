@@ -2007,13 +2007,12 @@ htmltools::tagList(
 ```{r}
 #| label: rq3-setup
 #| include: false
-
-rq3 <- read.csv(here("data", "processed",
-                     "player_box_2026_cleaned_V1.csv"))
-
+# load in dataset 
+rq3 <- read.csv(here("data", "processed", "player_box_2026_cleaned_V1.csv"))
+# had to perform some data cleaning and manipulation for this questions
+  # - elimated players with less than 36 minutes of playtime and no playtime as well (or any missing data)
 rq3_players <- rq3 %>%
-  filter(did_not_play == "false",
-         !is.na(minutes), minutes > 0) %>%
+  filter(did_not_play == "false", !is.na(minutes), minutes > 0) %>%
   group_by(athlete_id) %>%
   summarise(
     games = n_distinct(game_id),
@@ -2025,26 +2024,20 @@ rq3_players <- rq3 %>%
     blocks = mean(blocks),
     turnovers = mean(turnovers),
     fouls = mean(fouls),
-    .groups = "drop"
-  )
-
+    .groups = "drop")
+# had to play a min of 5 games for more standard data 
 rq3_final <- rq3_players[rq3_players$games >= 5, ]
-
 set.seed(5526)
-
-rq3_index <- sample(1:nrow(rq3_final),
-                    size = 0.7 * nrow(rq3_final))
-
+# split the players into 70/30
+rq3_index <- sample(1:nrow(rq3_final), size = 0.7 * nrow(rq3_final))
 rq3_train <- rq3_final[rq3_index, ]
 rq3_test <- rq3_final[-rq3_index, ]
-
+# create three models with three predictor combos (had to see which model is best to move forward with)
 rq3_predictors.1 <- c("minutes")
 rq3_predictors.2 <- c("minutes", "turnovers")
-rq3_predictors.3 <- c("minutes", "assists", "rebounds",
-                      "steals", "blocks", "turnovers", "fouls")
-
+rq3_predictors.3 <- c("minutes", "assists", "rebounds", "steals", "blocks", "turnovers", "fouls")
 rq3_cor <- cor(rq3_train[, c("points", rq3_predictors.3)])
-
+# report results on graph later
 rq3_model_colors <- c(
   "Mean Baseline" = comparison_color,
   "Minutes Only" = secondary_color,
@@ -2056,128 +2049,88 @@ rq3_model_colors <- c(
 ```{r}
 #| label: rq3-model
 #| include: false
-
+# geneeral metrics to repo4t at any time
 rq3_reg_metrics <- function(y, yhat) {
   e <- y - yhat
   c(RMSE = sqrt(mean(e^2)),
     MAE = mean(abs(e)),
     R2 = 1 - sum(e^2) / sum((y - mean(y))^2))
 }
-
+# test and train reponse variables (the points scored)
 rq3_train.y <- rq3_train$points
 rq3_test.y <- rq3_test$points
-
 set.seed(5526)
-
+# perform cross validation (5 folds, 1-100 k values tested)
 rq3_k.grid <- 1:100
-
 rq3_folds <- sample(rep(1:5, length.out = length(rq3_train.y)))
-
 rq3_cv_knn_reg <- function(k, train.X) {
   rowMeans(sapply(1:5, function(v) {
-
     fit.X <- scale(train.X[rq3_folds != v, , drop = FALSE])
-
     val.X <- scale(train.X[rq3_folds == v, , drop = FALSE],
                    center = attr(fit.X, "scaled:center"),
                    scale = attr(fit.X, "scaled:scale"))
-
     pred <- FNN::knn.reg(fit.X, val.X,
                          rq3_train.y[rq3_folds != v],
                          k = k)$pred
-
     c(rq3_reg_metrics(rq3_train.y[rq3_folds == v], pred),
       MSPE = mean((rq3_train.y[rq3_folds == v] - pred)^2))
   }))
 }
-
+# performed it on all three models that we had using CV function that we made above 
 rq3_cv.1 <- data.frame(
   k = rq3_k.grid,
-  t(sapply(rq3_k.grid, rq3_cv_knn_reg,
-           train.X = rq3_train[, rq3_predictors.1, drop = FALSE]))
+  t(sapply(rq3_k.grid, rq3_cv_knn_reg, train.X = rq3_train[, rq3_predictors.1, drop = FALSE]))
 )
-
 rq3_cv.2 <- data.frame(
   k = rq3_k.grid,
-  t(sapply(rq3_k.grid, rq3_cv_knn_reg,
-           train.X = rq3_train[, rq3_predictors.2]))
+  t(sapply(rq3_k.grid, rq3_cv_knn_reg, train.X = rq3_train[, rq3_predictors.2]))
 )
 
 rq3_cv.3 <- data.frame(
   k = rq3_k.grid,
-  t(sapply(rq3_k.grid, rq3_cv_knn_reg,
-           train.X = rq3_train[, rq3_predictors.3]))
+  t(sapply(rq3_k.grid, rq3_cv_knn_reg, train.X = rq3_train[, rq3_predictors.3]))
 )
-
-rq3_cv.tab <- rbind(
-  "Minutes Only" =
-    rq3_cv.1[which.min(rq3_cv.1$RMSE), ],
-  "Minutes and Turnovers" =
-    rq3_cv.2[which.min(rq3_cv.2$RMSE), ],
-  "All Seven Predictors" =
-    rq3_cv.3[which.min(rq3_cv.3$RMSE), ]
-)
+# report out results! 
+rq3_cv.tab <- rbind("Minutes Only" = rq3_cv.1[which.min(rq3_cv.1$RMSE), ],
+  "Minutes and Turnovers" = rq3_cv.2[which.min(rq3_cv.2$RMSE), ],
+  "All Seven Predictors" = rq3_cv.3[which.min(rq3_cv.3$RMSE), ])
 
 rq3_cv.tab <- rq3_cv.tab[, c("k", "RMSE", "MAE", "R2")]
-
 rq3_k.best <- rq3_cv.2$k[which.min(rq3_cv.2$RMSE)]
-
 rq3_train.X <- rq3_train[, rq3_predictors.2]
 rq3_test.X <- rq3_test[, rq3_predictors.2]
-
 rq3_train.X.s <- scale(rq3_train.X)
-
 rq3_test.X.s <- scale(rq3_test.X,
                       center = attr(rq3_train.X.s, "scaled:center"),
                       scale = attr(rq3_train.X.s, "scaled:scale"))
-
 rq3_train_rmse <- function(k) {
-  pred <- FNN::knn.reg(rq3_train.X.s, rq3_train.X.s,
-                       rq3_train.y, k = k)$pred
-  rq3_reg_metrics(rq3_train.y, pred)["RMSE"]
-}
-
+  pred <- FNN::knn.reg(rq3_train.X.s, rq3_train.X.s, rq3_train.y, k = k)$pred
+  rq3_reg_metrics(rq3_train.y, pred)["RMSE"]}
 rq3_cv.2$Train.RMSE <- sapply(rq3_k.grid, rq3_train_rmse)
-
 rq3_knn.pred <- FNN::knn.reg(rq3_train.X.s, rq3_test.X.s,
                              rq3_train.y, k = rq3_k.best)$pred
-
 rq3_baseline.pred <- rep(mean(rq3_train.y), length(rq3_test.y))
-
 rq3_train.min <- scale(rq3_train[, rq3_predictors.1, drop = FALSE])
-
 rq3_test.min <- scale(rq3_test[, rq3_predictors.1, drop = FALSE],
                       center = attr(rq3_train.min, "scaled:center"),
                       scale = attr(rq3_train.min, "scaled:scale"))
-
 rq3_k.min <- rq3_cv.1$k[which.min(rq3_cv.1$RMSE)]
-
 rq3_minutes.pred <- FNN::knn.reg(rq3_train.min, rq3_test.min,
                                  rq3_train.y, k = rq3_k.min)$pred
-
 rq3_final.tab <- rbind(
-  "Minutes and Turnovers" =
-    rq3_reg_metrics(rq3_test.y, rq3_knn.pred),
-  "Minutes Only" =
-    rq3_reg_metrics(rq3_test.y, rq3_minutes.pred),
-  "Mean Baseline" =
-    rq3_reg_metrics(rq3_test.y, rq3_baseline.pred)
+  "Minutes and Turnovers" = rq3_reg_metrics(rq3_test.y, rq3_knn.pred),
+  "Minutes Only" = rq3_reg_metrics(rq3_test.y, rq3_minutes.pred),
+  "Mean Baseline" = rq3_reg_metrics(rq3_test.y, rq3_baseline.pred)
 )
-
 rq3_mean_error <- function(y, yhat) mean(y - yhat)
-
 rq3_me <- rq3_mean_error(rq3_test.y, rq3_knn.pred)
-
 rq3_pred.third <- cut(
   rq3_knn.pred,
   quantile(rq3_knn.pred, c(0, 1/3, 2/3, 1)),
   include.lowest = TRUE,
   labels = c("Low", "Middle", "High")
 )
-
-rq3_group_errors <- tapply(rq3_test.y - rq3_knn.pred,
-                           rq3_pred.third, mean)
-
+rq3_group_errors <- tapply(rq3_test.y - rq3_knn.pred, rq3_pred.third, mean)
 rq3_results <- data.frame(
   actual = rq3_test.y,
   predicted = rq3_knn.pred,
@@ -2462,9 +2415,7 @@ We select the predictor set and k with the lowest mean validation RMSE. The test
 ```{r}
 #| label: rq3-cv-table
 
-knitr::kable(rq3_cv.tab,
-             digits = 3,
-             col.names = c("k", "RMSE", "MAE", "R²"))
+knitr::kable(rq3_cv.tab, digits = 3, col.names = c("k", "RMSE", "MAE", "R²"))
 ```
 
 The minutes-and-turnovers model achieved the lowest mean cross-validation RMSE. Including all seven predictors did not improve performance.
@@ -2531,18 +2482,6 @@ ggplot(rq3_cv.2, aes(x = k, y = MSPE)) +
        y = "MSPE")
 ```
 
-<!-- ::: {.card title="Bias-Variance Tradeoff" width="28%"} -->
-
-<!-- **Small k:** Predictions are sensitive to individual observations, which can lead to overfitting. -->
-
-<!-- **Large k:** Predictions average increasingly dissimilar players, resulting in oversmoothing. -->
-
-<!-- We select k by minimizing mean validation RMSE rather than training error. -->
-
-<!-- MSPE is also calculated using the validation folds, without using the test set. -->
-
-<!-- ::: -->
-
 ## Row {height="85px"}
 
 ::: {.card .section-header expandable="false"}
@@ -2569,13 +2508,6 @@ ggplot(rq3_results, aes(x = predicted, y = actual)) +
   labs(subtitle = paste("Test Dataset | k =", rq3_k.best),
        x = "Predicted Points per Game",
        y = "Actual Points per Game") 
-  # + theme(
-  #   axis.title = element_text(size = 14),
-  #   axis.text = element_text(size = 12),
-  #   plot.subtitle = element_text(size = 13),
-  #   plot.background = element_rect(fill = "transparent", color = NA),
-  #   plot.margin = margin(5, 5, 5, 5)
-  # )
 ```
 
 ```{r}
@@ -2590,19 +2522,13 @@ rq3_comparison <- data.frame(
   rq3_final.tab,
   row.names = NULL
 )
-
 rq3_compare.long <- rq3_comparison %>%
-  pivot_longer(cols = c(RMSE, MAE),
-               names_to = "Metric",
-               values_to = "Value")
+  pivot_longer(cols = c(RMSE, MAE),  names_to = "Metric",  values_to = "Value")
 
 rq3_compare.long$Model <- factor(
   rq3_compare.long$Model,
-  levels = c("Mean Baseline",
-             "Minutes Only",
-             "Minutes and Turnovers")
+  levels = c("Mean Baseline", "Minutes Only", "Minutes and Turnovers")
 )
-
 ggplot(rq3_compare.long,
        aes(x = Metric, y = Value, fill = Model)) +
   geom_col(position = position_dodge(width = 0.8),
@@ -3690,31 +3616,31 @@ In basketball, there are **three main positions** on the court: **Centers, forwa
 :::
 ::::
 
-## Row
+<!-- ## Row -->
 
-:::: {.card .metric expandable="false"}
-::: {style="font-size: 15px"}
-TOTAL DATA SIZE
-:::
-::::
+<!-- :::: {.card .metric expandable="false"} -->
+<!-- ::: {style="font-size: 15px"} -->
+<!-- TOTAL DATA SIZE -->
+<!-- ::: -->
+<!-- :::: -->
 
-:::: {.card .metric expandable="false"}
-::: {style="font-size: 15px"}
-HOW ACCURATELY THE MODEL PREDICTS PLAYER POSITIONS
-:::
-::::
+<!-- :::: {.card .metric expandable="false"} -->
+<!-- ::: {style="font-size: 15px"} -->
+<!-- HOW ACCURATELY THE MODEL PREDICTS PLAYER POSITIONS -->
+<!-- ::: -->
+<!-- :::: -->
 
-:::: {.card .metric expandable="false"}
-::: {style="font-size: 15px"}
-HOW ACCURATELY THE MODEL PREDICTS PLAYER POSITIONS, BUT ALSO ACCOUNTING FOR CLASS IMBALANCE
-:::
-::::
+<!-- :::: {.card .metric expandable="false"} -->
+<!-- ::: {style="font-size: 15px"} -->
+<!-- HOW ACCURATELY THE MODEL PREDICTS PLAYER POSITIONS, BUT ALSO ACCOUNTING FOR CLASS IMBALANCE -->
+<!-- ::: -->
+<!-- :::: -->
 
-:::: {.card .metric expandable="false"}
-::: {style="font-size: 15px"}
-NUMBER OF NEAREST NEIGHBORS TAKEN INTO ACCOUNT WHEN MAKING A PREDICITION
-:::
-::::
+<!-- :::: {.card .metric expandable="false"} -->
+<!-- ::: {style="font-size: 15px"} -->
+<!-- NUMBER OF NEAREST NEIGHBORS TAKEN INTO ACCOUNT WHEN MAKING A PREDICITION -->
+<!-- ::: -->
+<!-- :::: -->
 
 ## Row {height="100px"}
 
@@ -4465,13 +4391,13 @@ Coaches and sports analysts could use these predictions to note players with dou
 - Box scores do not capture all matchup, injury or coaching factors.
 :::
 
-# CONCLUSIONS
+<!-- # CONCLUSIONS -->
 
-## Row {height="150px"}
+<!-- ## Row {height="150px"} -->
 
-::: {.card title="Research Question 5"}
-Player-level performance statistics can help distinguish positions, although the three positions overlap. The full team conclusions will be added once the remaining analyses are complete.
-:::
+<!-- ::: {.card title="Research Question 5"} -->
+<!-- Player-level performance statistics can help distinguish positions, although the three positions overlap. The full team conclusions will be added once the remaining analyses are complete. -->
+<!-- ::: -->
 
 # REFERENCES
 
@@ -4492,7 +4418,7 @@ Player-level performance statistics can help distinguish positions, although the
 - prepared and shared a cleaned data set and documentation used as a starting point for each of our analysis. Documentation included initial exploration of data set.
 - Completed the Tree and Random Forest models for both research questions
 - Designed Tree/Random Forest for classification and regression dashboard pages 
-- wrote abstract?
+- Designed and Implemented the entire Abstract Page. 
 
 **Nathaniel Mertz** 
 
