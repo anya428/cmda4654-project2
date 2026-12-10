@@ -1513,8 +1513,7 @@ knitr::kable(
 )
 ```
 
-Five-fold cross-validation shows that adding more predictors does not necessarily improve prediction accuracy. The previous-volume baseline performs best.
-
+Five-fold cross-validation was performed on the training set. Each model was trained on four folds and evaluated on the remaining fold, with RMSE averaged across all five iterations. The previous-volume baseline achieved the lowest CV RMSE, suggesting that adding more predictors does not necessarily improve predictive accuracy.
 :::
 
 ## Row {height="500px"}
