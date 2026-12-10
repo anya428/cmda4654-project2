@@ -1081,7 +1081,7 @@ rq3_raw <- read.csv(
   here("data", "processed",
        "player_box_2026_cleaned_V1.csv")
 )
-
+#regular season appearances and calculate two point shooting statistics
 rq3_data <- rq3_raw %>%
   filter(
     did_not_play == "false",
@@ -1106,7 +1106,7 @@ rq3_data <- rq3_raw %>%
   )
 
 rq3_dates <- sort(unique(rq3_data$game_date))
-
+# Divide the season into two halves based on game dates
 rq3_midpoint <- rq3_dates[
   floor(length(rq3_dates) / 2)
 ]
@@ -1138,7 +1138,7 @@ rq3_first <- rq3_data %>%
     ),
     .groups = "drop"
   )
-
+# Calculate the response variable using second-half three-point attempts
 rq3_second <- rq3_data %>%
   filter(game_date > rq3_midpoint) %>%
   group_by(athlete_id) %>%
@@ -1204,7 +1204,7 @@ rq3_models <- list(
   "Full" = rq3_full,
   "Reduced" = rq3_model
 )
-
+# Compare model fit and complexity using AIC and adjusted R-squared
 rq3_comparison <- imap_dfr(
   rq3_models,
   function(m, name) {
@@ -1250,7 +1250,7 @@ rq3_rmse <- function(a, p) {
 rq3_cv <- map_dfr(
   seq_along(rq3_folds),
   function(i) {
-
+	# Train on four folds and validate on the remaining fold
     tr <- rq3_train[-rq3_folds[[i]], ]
     va <- rq3_train[rq3_folds[[i]], ]
 
@@ -1288,7 +1288,7 @@ rq3_cv <- map_dfr(
 
 rq3_actual <- rq3_test$second_half_3pa
 rq3_pred <- predict(rq3_model, rq3_test)
-
+# Construct the training mean baseline
 rq3_mean <- rep(
   mean(rq3_train$second_half_3pa),
   nrow(rq3_test)
@@ -1322,12 +1322,12 @@ rq3_performance <- imap_dfr(
     )
   }
 )
-
+# Calculate the percentage reduction in RMSE relative to the mean baseline
 rq3_improvement <- 100 * (
   1 - rq3_rmse(rq3_actual, rq3_pred) /
     rq3_rmse(rq3_actual, rq3_mean)
 )
-
+# Prepare individual predictions for the interactive player explorer
 rq3_players <- rq3_test %>%
   mutate(
     predicted_3pa = rq3_pred,
@@ -1761,7 +1761,7 @@ rq3_embed_image <- function(url, id) {
     error = function(e) ""
   )
 }
-
+# Convert test-set player statistics and predictions to JSON
 rq3_player_json <- rq3_players %>%
   mutate(
     image = map2_chr(
@@ -1785,7 +1785,7 @@ rq3_player_json <- rq3_players %>%
     auto_unbox = TRUE,
     digits = 4
   )
-
+# Create the layout for the interactive player explorer
 htmltools::tagList(
 
   tags$div(
@@ -1882,7 +1882,7 @@ htmltools::tagList(
             option.textContent = p.name;
             select.appendChild(option);
           });
-
+     // Update player statistics and plots when a new player is     selected
           function update() {
 
             const p = players[Number(select.value)];
@@ -4023,12 +4023,15 @@ The model does better than the baseline, so the four statistics do tell us somet
 # LOG REG {#rq6}
 
 ```{r}
+#loading in dataset
 rq6_raw <- read.csv(here("data", "processed", "player_box_2026_cleaned_V1.csv"))
+#filtering data to not include speical game and be a double double
 rq6_data <- rq6_raw %>%
   filter(did_not_play == "false", game_id != 401857320) %>%
   mutate(game_date = as.Date(game_date),
          double_double = as.integer(((points >= 10) + (rebounds >= 10) +
            (assists >= 10) + (steals >= 10) + (blocks >= 10)) >= 2))
+# Calculate averages from each player's previous five appearances
 rq6_data <- rq6_data %>% group_by(athlete_id) %>%
   arrange(game_date, game_id, .by_group = TRUE) %>%
   mutate(across(c(points, rebounds, assists, minutes, steals, blocks,
@@ -4036,21 +4039,26 @@ rq6_data <- rq6_data %>% group_by(athlete_id) %>%
     ~ (lag(.x, 1) + lag(.x, 2) + lag(.x, 3) + lag(.x, 4) + lag(.x, 5))/5,
     .names = "{.col}_last5"),
     days_since_appearance = as.numeric(game_date - lag(game_date))) %>% ungroup()
+# Select candidate predictors and remove incomplete player histories
 rq6_model_data <- rq6_data %>%
   select(game_date, athlete_id, double_double, ends_with("_last5"),
          days_since_appearance, athlete_position_name, home_away) %>%
   mutate(athlete_position_name = factor(athlete_position_name),
          home_away = factor(home_away)) %>% drop_na()
+# Split data chronologically into training, validation, and testing sets
 rq6_dates <- sort(unique(rq6_model_data$game_date))
+
 rq6_cut1 <- rq6_dates[floor(.60 * length(rq6_dates))]
 rq6_cut2 <- rq6_dates[floor(.80 * length(rq6_dates))]
 rq6_train <- filter(rq6_model_data, game_date <= rq6_cut1)
 rq6_valid <- filter(rq6_model_data, game_date > rq6_cut1, game_date <= rq6_cut2)
 rq6_test <- filter(rq6_model_data, game_date > rq6_cut2)
+# Fit the full logistic regression model
 rq6_full <- glm(double_double ~ points_last5 + rebounds_last5 + assists_last5 +
   minutes_last5 + steals_last5 + blocks_last5 + turnovers_last5 +
   double_double_last5 + days_since_appearance + athlete_position_name + home_away,
   data = rq6_train, family = binomial())
+# Perform backward AIC model selection
 rq6_step <- step(rq6_full, direction = "backward", trace = 0)
 rq6_final <- glm(double_double ~ points_last5 + rebounds_last5 + assists_last5 +
   turnovers_last5 + athlete_position_name, data = rq6_train, family = binomial())
@@ -4071,6 +4079,7 @@ rq6_vifs <- bind_rows(lapply(names(rq6_models), function(n) {
   data.frame(Model = n, Predictor = names(v), VIF = as.numeric(v))
 }))
 rq6_valid_prob <- predict(rq6_final, rq6_valid, type = "response")
+# Evaluate classification thresholds using validation data
 rq6_thresholds <- map_dfr(seq(.01,.99,.01), function(t) {
   pred <- as.integer(rq6_valid_prob >= t)
   sens <- mean(pred[rq6_valid$double_double == 1] == 1)
@@ -4090,7 +4099,11 @@ rq6_spec <- rq6_tn/(rq6_tn+rq6_fp)
 rq6_ba <- (rq6_sens+rq6_spec)/2
 rq6_precision <- rq6_tp/(rq6_tp+rq6_fp)
 rq6_test_roc <- rq6_roc(rq6_test$double_double, rq6_prob)
+
+# Calculate the test ROC curve and AUC
 rq6_auc <- as.numeric(pROC::auc(rq6_test_roc))
+# Compare logistic regression against the majority-class baseline
+
 rq6_majority <- as.integer(names(which.max(table(rq6_train$double_double))))
 rq6_base_acc <- mean(rq6_test$double_double == rq6_majority)
 rq6_metrics <- data.frame(Metric=c("Accuracy","Error rate","Sensitivity","Specificity","Balanced accuracy","Precision","AUC"),
@@ -4223,7 +4236,7 @@ rq6_vifs %>% filter(Model %in% c("Full","Reduced")) %>%
 ::: {.card title="Choosing Predictors"}
 We began with 11 predictor terms and used backward AIC selection to identify a smaller candidate model. We then selected a simpler model containing **points, rebounds, assists, turnovers and position**.
 
-The reduced model trades a small amount of fit for lower multicollinearity and easier interpretation. The table below reports validation AUC alongside training AIC to make this trade-off clear.
+The reduced model trades a small amount of fit for lower multicollinearity and easier interpretation. The table below shows validation AUC alongside training AIC to make this trade-off clear.
 :::
 
 ## Row {height="230px"}
