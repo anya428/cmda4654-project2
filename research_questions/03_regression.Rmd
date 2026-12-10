@@ -1,7 +1,7 @@
 ```{r}
-# ==========================================================
+
 # 1. LIBRARIES AND DATA
-# ==========================================================
+
 
 library(tidyverse)
 library(here)
@@ -17,9 +17,9 @@ wnba_2026 <- read.csv(
 )
 
 
-# ==========================================================
+
 # 2. DATA CLEANING
-# ==========================================================
+
 
 shooting_data <- wnba_2026 %>%
   filter(
@@ -61,9 +61,9 @@ second_half <- shooting_data %>%
   filter(game_date > midpoint)
 
 
-# ==========================================================
+
 # 3. PLAYER-LEVEL AGGREGATION
-# ==========================================================
+
 
 first_half_players <- first_half %>%
   arrange(game_date) %>%
@@ -166,9 +166,8 @@ shooting_reg %>%
 table(shooting_reg$position)
 
 
-# ==========================================================
 # 4. TRAINING AND TESTING SPLIT
-# ==========================================================
+
 
 set.seed(4654)
 
@@ -188,9 +187,7 @@ data.frame(
   kable()
 
 
-# ==========================================================
 # 5. EXPLORATORY DATA ANALYSIS
-# ==========================================================
 
 # Dashboard colors
 
@@ -302,9 +299,9 @@ ggplot(
   theme(legend.position = "none")
 
 
-# ==========================================================
+
 # 6. FIT MULTIPLE LINEAR REGRESSION
-# ==========================================================
+
 
 shoot_full <- lm(
   second_half_3pa ~
@@ -346,9 +343,9 @@ summary(shoot_simple)
 anova(shoot_simple, shoot_full)
 
 
-# ==========================================================
+
 # 7. MODEL SELECTION
-# ==========================================================
+
 
 shoot_step <- step(
   shoot_full,
@@ -388,10 +385,8 @@ model_comparison <- imap_dfr(
 
 kable(model_comparison, digits = 4)
 
-
-# ==========================================================
 # 8. 5-FOLD CROSS-VALIDATION
-# ==========================================================
+
 
 # Repeat model selection inside each training fold
 # to avoid using validation observations for selection.
@@ -476,9 +471,9 @@ cv_summary <- cv_results %>%
 kable(cv_summary, digits = 4)
 
 
-# ==========================================================
+
 # 9. SELECT FINAL MODEL
-# ==========================================================
+
 
 # Provisional choice: stepwise model.
 # Confirm using AIC, adjusted R2, CV and diagnostics
@@ -489,9 +484,9 @@ shoot_final <- shoot_step
 summary(shoot_final)
 
 
-# ==========================================================
+
 # 10. MODEL ASSUMPTIONS
-# ==========================================================
+
 
 # Multicollinearity
 
@@ -516,27 +511,13 @@ plot(shoot_final)
 par(mfrow = c(1, 1))
 
 
-# Influential observations
-
-shoot_train %>%
-  mutate(
-    Cooks_Distance = cooks.distance(shoot_final)
-  ) %>%
-  arrange(desc(Cooks_Distance)) %>%
-  select(
-    player_name,
-    first_half_3pa,
-    second_half_3pa,
-    Cooks_Distance
-  ) %>%
-  head(5) %>%
-  kable(digits = 4)
 
 
-# ==========================================================
+
+
 # 11. TEST SET PREDICTIONS
 # Run after confirming the final model.
-# ==========================================================
+
 
 shoot_pred <- predict(
   shoot_final,
@@ -559,9 +540,9 @@ mean_baseline <- rep(
 previous_baseline <- shoot_test$first_half_3pa
 
 
-# ==========================================================
+
 # 12. PREDICTIVE PERFORMANCE
-# ==========================================================
+
 
 rmse <- function(actual, predicted) {
   sqrt(mean((actual - predicted)^2))
@@ -622,9 +603,9 @@ kable(shoot_performance, digits = 4)
 ) / rmse(shoot_actual, previous_baseline)
 
 
-# ==========================================================
+
 # 13. PREDICTIVE PERFORMANCE VISUALIZATIONS
-# ==========================================================
+
 
 # Compare RMSE and MAE
 
@@ -692,9 +673,9 @@ ggplot(
   theme_minimal()
 
 
-# ==========================================================
+
 # 14. COEFFICIENT TABLE
-# ==========================================================
+
 
 coef_table <- as.data.frame(
   summary(shoot_final)$coefficients
@@ -712,9 +693,9 @@ colnames(coef_table) <- c(
 kable(coef_table, digits = 4)
 
 
-# ==========================================================
+
 # 15. PREPARE INTERACTIVE PLAYER HEADSHOT DATA
-# ==========================================================
+
 
 shoot_player_predictions <- shoot_results %>%
   select(
