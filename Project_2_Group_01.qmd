@@ -88,10 +88,54 @@ theme_set(dashboard_theme)
 
 # ABSTRACT
 
-## Row {height="180px"}
 
-::: {.card title="Project Overview"}
-TBD
+## Row {height="150px"}
+
+::: {.card title="Data Summary"}
+Our dataset consists of **WNBA player box scores from the 2026 regular season and postseason**. The statistics are originally **collected by ESPN** and made available through **SportsDataverse**. Each row represents a player and a game, therefore, there can be multiple rows with the same game id (team v.s opponent) and multiple rows with the same player id (a team plays multiple games). Even players on a team who did not play in a game are in the data set. 
+:::
+
+## Row {height="600px"}
+
+::: {.card title="Project Summary"}
+Throughout our analysis we sought out to answer six data questions using different methods:
+
+- **1)** Which usage and workload cutoffs does a **regression tree** identify when predicting player-game effective field-goal percentage without using points, and how much does a **random forest** reduce prediction error on held-out games?
+
+    - The **regression tree was pruned using 10-fold cross validation** with 50 iterations and         chose the number of nodes by lowest average deviance acorss iterations. **Random forest's mtry parameter was tuned using the lowest out-of-bag MSE** from values 1 to 7
+    
+    - We found that the pruned tree **retained only minutes played** and **random forest reduced MAE from 22.8 to 22.6**. Both models beat the baseline slightly, however shooting efficiency was hard to predict for any one player in a given game.
+
+- **2)** Can a WNBA player’s first-half shooting tendencies and performance predict their three-point shooting volume during the second half of the season?
+
+    - We used **multiple linear regression** and chose the **model size using backward AIC selection and 5-fold cross-validation choosing lowest average RMSE**.
+    
+    - We found that **additional predictors did not improve accuracy**, **shooting efficiency had a small positive association with future attempts**, and **that three-point volume remained relatively constant** throughout the season.
+    
+    
+- **3)** How accurately can a WNBA player’s average points per game be predicted using their playing time and non-scoring performance statistics?
+
+    - We used **kNN for Regression** for this data question. **The predictor set and the size of k was chosen using five-fold cross-validation** and lowest mean RMSE.
+    
+    - We found that the **kNN model predicts players average points per game using only minutes and turnovers**. Playing time was a strong predictor of scoring and adding more predictors did not improve the results.
+
+- **4)** Can we predict whether a team will win or lose its next game based on differences in performance statistics averaged over the previous five games for the team and its opponent?
+
+    - The **regression tree was pruned using 10-fold cross validation** with 50 iterations and         chose the number of nodes by lowest average deviance acorss iterations. **Random forest's mtry parameter was tuned using the lowest out-of-bag MSE** from values 1 to 7
+    
+    - Using each team’s last five games relative to its opponent and accounting for home or away status, the **pruned tree correctly classified 62.2% of held-out team-game outcomes** and the **tuned forest classified 60.1%**. Both beat the 50% majority-class baseline.
+
+- **5)** How accurately can WNBA players’ positions be classified based on their season performance statistics across the entire season and post-season?
+
+    - We used **kNN for Classifications** to answer this data question. We used **10-fold cross validation to choose k** using the highest average mean balanced accuracy.
+    
+    - The model **correclty classified 40 out of 65 players. The Guard position was the easist to identidy following forwards, then centers.**
+
+- **6)** Can recent player performance and playing position predict whether a WNBA player will record a double-double in their next game?
+
+    - We used **Logistic Regression for Classification** to answer this data question. The **predictor set was reduced using backward AIC selection**. We **tested thresholds from 0.01 to 0.99 on the validation set** and selected the one maximizing balanced accuracy.
+    
+    - The model **identified 60 of 70 actual double-doubles and achieved balanced accuracy of 83.0%**, compared with 50% for the baseline. Its AUC of 0.9197 indicated strong discrimination.
 :::
 
 # DATA
