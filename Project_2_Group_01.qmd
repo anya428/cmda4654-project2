@@ -298,8 +298,7 @@ The original performance statistics are transformed differently depending on the
 
 | Variable Name | Description | Type | Units |
 |:--|:--|:--|:--|
-| `something` | something | something | something |
-
+| `efg_pct` | Effective field goal percentage, accounting for the extra point earned from three-point shots | Continuous numerical | Proportion |
 **Multiple Linear Regression**
 
 | Variable Name | Description | Type | Units |
@@ -336,7 +335,32 @@ The original performance statistics are transformed differently depending on the
 
 | Variable Name | Description | Type | Units |
 |:--|:--|:--|:--|
-| `something` | something | something | something |
+| `efg_pct` | Team's effective field goal percentage | Continuous numerical | Proportion |
+| `fg_pct` | Team's field goal percentage | Continuous numerical | Proportion |
+| `three_point_pct` | Team's three-point shooting percentage | Continuous numerical | Proportion |
+| `ft_pct` | Team's free throw percentage | Continuous numerical | Proportion |
+| `sc_fg_pct` | Team's second-chance field goal percentage | Continuous numerical | Proportion |
+| `previous_game_date` | Date of the team's previous game | Date | YYYY-MM-DD |
+| `last5_efg_pct` | Effective field goal percentage over the previous five games | Continuous numerical | Proportion |
+| `last5_defensive_rebounds` | Average defensive rebounds over the previous five games | Continuous numerical | Rebounds/game |
+| `last5_assists` | Average assists over the previous five games | Continuous numerical | Assists/game |
+| `last5_turnovers` | Average turnovers over the previous five games | Continuous numerical | Turnovers/game |
+| `last5_steals` | Average steals over the previous five games | Continuous numerical | Steals/game |
+| `last5_three_point_pct` | Three-point shooting percentage over the previous five games | Continuous numerical | Proportion |
+| `opponent_last5_efg_pct` | Opponent's effective field goal percentage over the previous five games | Continuous numerical | Proportion |
+| `opponent_last5_defensive_rebounds` | Opponent's average defensive rebounds over the previous five games | Continuous numerical | Rebounds/game |
+| `opponent_last5_assists` | Opponent's average assists over the previous five games | Continuous numerical | Assists/game |
+| `opponent_last5_turnovers` | Opponent's average turnovers over the previous five games | Continuous numerical | Turnovers/game |
+| `opponent_last5_steals` | Opponent's average steals over the previous five games | Continuous numerical | Steals/game |
+| `opponent_last5_three_point_pct` | Opponent's three-point shooting percentage over the previous five games | Continuous numerical | Proportion |
+| `last5_efg_diff` | Difference between the team's and opponent's effective field goal percentages | Continuous numerical | Proportion difference |
+| `last5_defensive_rebounds_diff` | Difference between the team's and opponent's average defensive rebounds | Continuous numerical | Rebounds/game |
+| `last5_assists_diff` | Difference between the team's and opponent's average assists | Continuous numerical | Assists/game |
+| `last5_turnovers_diff` | Difference between the team's and opponent's average turnovers | Continuous numerical | Turnovers/game |
+| `last5_steals_diff` | Difference between the team's and opponent's average steals | Continuous numerical | Steals/game |
+| `last5_three_point_pct_diff` | Difference between the team's and opponent's three-point shooting percentages | Continuous numerical | Proportion difference |
+
+All differences are calculated by subtracting the opponent's statistics from the team's statistics using their previous five games.
 
 **kNN Classification**
 
@@ -2096,41 +2120,56 @@ rq3_cv.tab <- rbind("Minutes Only" = rq3_cv.1[which.min(rq3_cv.1$RMSE), ],
   "All Seven Predictors" = rq3_cv.3[which.min(rq3_cv.3$RMSE), ])
 
 rq3_cv.tab <- rq3_cv.tab[, c("k", "RMSE", "MAE", "R2")]
+# best k value 
 rq3_k.best <- rq3_cv.2$k[which.min(rq3_cv.2$RMSE)]
+# train and test predictors 
 rq3_train.X <- rq3_train[, rq3_predictors.2]
 rq3_test.X <- rq3_test[, rq3_predictors.2]
+# scale both datasets  using mean and sd so predictors don't have false influence on distance
 rq3_train.X.s <- scale(rq3_train.X)
 rq3_test.X.s <- scale(rq3_test.X,
                       center = attr(rq3_train.X.s, "scaled:center"),
                       scale = attr(rq3_train.X.s, "scaled:scale"))
+# calculate training RMSE
 rq3_train_rmse <- function(k) {
   pred <- FNN::knn.reg(rq3_train.X.s, rq3_train.X.s, rq3_train.y, k = k)$pred
   rq3_reg_metrics(rq3_train.y, pred)["RMSE"]}
 rq3_cv.2$Train.RMSE <- sapply(rq3_k.grid, rq3_train_rmse)
+
+# make predictions on the test data using our selected model and best k
 rq3_knn.pred <- FNN::knn.reg(rq3_train.X.s, rq3_test.X.s,
                              rq3_train.y, k = rq3_k.best)$pred
+# baseline pred (average points scored in data)
 rq3_baseline.pred <- rep(mean(rq3_train.y), length(rq3_test.y))
+# scale the train and test data for minutes only model
 rq3_train.min <- scale(rq3_train[, rq3_predictors.1, drop = FALSE])
 rq3_test.min <- scale(rq3_test[, rq3_predictors.1, drop = FALSE],
                       center = attr(rq3_train.min, "scaled:center"),
                       scale = attr(rq3_train.min, "scaled:scale"))
+# get the best k 
 rq3_k.min <- rq3_cv.1$k[which.min(rq3_cv.1$RMSE)]
 rq3_minutes.pred <- FNN::knn.reg(rq3_train.min, rq3_test.min,
                                  rq3_train.y, k = rq3_k.min)$pred
+
+# compare the test performance of all models
 rq3_final.tab <- rbind(
   "Minutes and Turnovers" = rq3_reg_metrics(rq3_test.y, rq3_knn.pred),
   "Minutes Only" = rq3_reg_metrics(rq3_test.y, rq3_minutes.pred),
   "Mean Baseline" = rq3_reg_metrics(rq3_test.y, rq3_baseline.pred)
 )
+# calculate mean error 
 rq3_mean_error <- function(y, yhat) mean(y - yhat)
 rq3_me <- rq3_mean_error(rq3_test.y, rq3_knn.pred)
+# split the predicted points into three groups (low, middle, and high)
 rq3_pred.third <- cut(
   rq3_knn.pred,
   quantile(rq3_knn.pred, c(0, 1/3, 2/3, 1)),
   include.lowest = TRUE,
   labels = c("Low", "Middle", "High")
 )
+# mean error for each group  --> over or underpredicts
 rq3_group_errors <- tapply(rq3_test.y - rq3_knn.pred, rq3_pred.third, mean)
+# store the data for visualization later and pulling into dashboard
 rq3_results <- data.frame(
   actual = rq3_test.y,
   predicted = rq3_knn.pred,
@@ -2359,19 +2398,7 @@ We can compare these three models to see which combinations and whether addition
 
 :::
 
-## Row {height="430px"}
-
-<!-- ::: {.card title="k-Nearest Neighbors Regression" width="40%"} -->
-
-<!-- For each testing player, k-NN finds the **k most similar training players** using their predictor values and averages their scoring averages. -->
-
-<!-- $$ -->
-<!-- \widehat{y} = \frac{1}{k}\sum_{i \in N_k(x)} y_i -->
-<!-- $$ -->
-
-<!-- We standardize predictors using the training means and standard deviations so that differences in numerical scales do not dominate the distance calculation. -->
-
-<!-- ::: -->
+## Row {height="440px"}
 
 :::: {.card title="Training and Testing Data" width="25%"}
 
@@ -2547,7 +2574,7 @@ ggplot(rq3_compare.long,
   )
 ```
 
-## Row {height="400px"}
+## Row {height="435px"}
 
 ::: {.card title="Regression Metrics" width="48%"}
 
@@ -2571,7 +2598,7 @@ Lower RMSE and MAE values and higher R² values indicate better model performanc
 
 ::: {.card title="Interpreting Model Performance" width="40%"}
 
-::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center; font-size: 30px;"}
+::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center; font-size: 24px;"}
 
 **`r sprintf("%.1f%%", 100 * (1 - rq3_final.tab[1, "RMSE"] / rq3_final.tab[3, "RMSE"]))`** — Reduction in RMSE Compared to the Baseline
 
@@ -2593,7 +2620,7 @@ This suggests that adding more predictors does not always improve predictions. W
 
 <!-- ::: -->
 
-## Row {height="520px"}
+## Row {height="580px"}
 
 ```{r}
 #| label: rq3-residuals
@@ -2615,7 +2642,7 @@ ggplot(rq3_results, aes(x = predicted, y = residual)) +
        y = "Residual")
 ```
 
-:::: {.card title="Understanding Our Prediction Errors" width="43%"}
+:::: {.card title="Understanding Our Prediction Errors" width="46%"}
 
 ::: {style="background-color: #DFE6DA; padding: 15px; border-radius: 5px; text-align: center; font-size: 22px;"}
 
@@ -3408,26 +3435,27 @@ Using each team’s last five games relative to its opponent and accounting for 
 #| label: rq5-setup
 #| include: false
 
-# Load the aggregated player dataset
+# load dataset
 rq5_final <- read.csv(here("data", "processed",
                           "aggregated_by_player.csv"))
-
+# convert player position to a factor
 rq5_final$athlete_position_name <- factor(rq5_final$athlete_position_name)
-
-# Split players by position
 set.seed(123)
 
+# 75/25 split (stratefieid)
 rq5_train <- rq5_final %>%
   group_by(athlete_position_name) %>%
   slice_sample(prop = 0.75) %>%
   ungroup()
 
+# test data
 rq5_test <- rq5_final %>%
   filter(!athlete_id %in% rq5_train$athlete_id)
 
-# Calculate additional per-36 statistics for training EDA
+# original cleaned dataset for eda
 rq5_eda <- read.csv(here("data", "processed",
                         "player_box_2026_cleaned_V1.csv")) %>%
+  # aggregate stats for players and convert them to rates for per 36 min (also eliminate players with no stats and less than 36 min play time and some other standards we had!)
   filter(did_not_play == "false", minutes > 0) %>%
   group_by(athlete_id, athlete_position_name) %>%
   summarise(
@@ -3455,6 +3483,7 @@ rq5_eda$athlete_position_name <- factor(rq5_eda$athlete_position_name)
 #| label: rq5-tree
 #| include: false
 
+# use a classification tree to help identify which predictors to use and which most valuable 
 rq5_tree <- rpart(
   athlete_position_name ~ assists + rebounds + blocks +
     three_point + steals + turnovers + fouls + fga + fta,
@@ -3463,17 +3492,20 @@ rq5_tree <- rpart(
   control = rpart.control(maxdepth = 4, minsplit = 10, minbucket = 5)
 )
 
+# variable importance scores from our tree to compare them
 rq5_importance <- data.frame(
   Variable = names(rq5_tree$variable.importance),
   Importance = as.numeric(rq5_tree$variable.importance)
 )
 
+# more readable variable names - just so they like make more sense 
 rq5_labels <- c(rebounds = "Rebounds", blocks = "Blocks",
                 three_point = "Three-Point Attempts", assists = "Assists",
                 fouls = "Fouls", fta = "Free Throw Attempts",
                 turnovers = "Turnovers", steals = "Steals",
                 fga = "Field Goal Attempts")
 
+# which predictors were chosen display
 rq5_importance$Selected <- ifelse(
   rq5_importance$Variable %in% c("rebounds", "blocks", "assists", "three_point"),
   "Selected", "Not Selected")
@@ -3486,15 +3518,16 @@ rq5_importance$Variable <- rq5_labels[rq5_importance$Variable]
 #| label: rq5-model
 #| include: false
 
+# features we selected to use
 rq5_predictors <- c("rebounds", "blocks", "assists", "three_point")
 
+# create training and testing data (predictors-features and response vars - classes)
 rq5_train_features <- rq5_train[, rq5_predictors]
 rq5_test_features <- rq5_test[, rq5_predictors]
-
 rq5_train_classes <- rq5_train$athlete_position_name
 rq5_test_classes <- rq5_test$athlete_position_name
 
-# Standardize using training means and standard deviations
+# standardize w training means and sd
 rq5_train_scaled <- scale(rq5_train_features)
 rq5_test_scaled <- scale(rq5_test_features,
   center = attr(rq5_train_scaled, "scaled:center"),
@@ -3502,21 +3535,20 @@ rq5_test_scaled <- scale(rq5_test_features,
 
 set.seed(123)
 
-# Assign stratified cross-validation folds
+# stratified cv folds (cause huge class imbalance in dtaset)
 rq5_folds <- numeric(nrow(rq5_train))
-
 for (position in levels(rq5_train_classes)) {
   index <- which(rq5_train_classes == position)
   rq5_folds[index] <- sample(rep(1:10, length.out = length(index)))
 }
 
-# Macro-average the class sensitivities
+
 rq5_balanced_accuracy <- function(pred, actual) {
   bigtab <- table(pred, actual)
   recall <- diag(bigtab) / colSums(bigtab)
   mean(recall)
 }
-
+# function to perform cv (used 10 folds on this one)
 rq5_cv_knn <- function(k) {
   mean(sapply(1:10, function(v) {
     fit.X <- scale(rq5_train_features[rq5_folds != v, ])
@@ -3531,21 +3563,22 @@ rq5_cv_knn <- function(k) {
 
 set.seed(123)
 
-# Choose k by mean validation balanced accuracy
+# choose k  with mean validation bal accuracy
 rq5_k_cv <- 1:100
 rq5_cv_results <- data.frame(k = rq5_k_cv,
   BalancedAccuracy = sapply(rq5_k_cv, rq5_cv_knn))
+# best k value 
 rq5_k_best <- rq5_cv_results$k[which.max(rq5_cv_results$BalancedAccuracy)]
 rq5_cv_results$Error <- 1 - rq5_cv_results$BalancedAccuracy
 
 set.seed(123)
 
-# Predict the held-out test players
+# predict using test data
 rq5_knn_classes <- class::knn(train = rq5_train_scaled,
                              test = rq5_test_scaled,
                              cl = rq5_train_classes,
                              k = rq5_k_best)
-
+# cnfusion matrix of actual versus predicted values 
 rq5_confusion_mat <- table("predicted classes" = rq5_knn_classes,
                            "actual classes" = rq5_test_classes)
 
@@ -3557,13 +3590,13 @@ rq5_stats <- c("Sensitivity", "Specificity", "Precision", "Balanced Accuracy")
 rq5_by.class <- t(round(rq5_knn.cm$byClass[, rq5_stats], 3))
 colnames(rq5_by.class) <- levels(rq5_train_classes)
 
-# Majority-class baseline
+# baseline (gaurds cause they are majority class)
 rq5_majority_class <- names(which.max(table(rq5_train_classes)))
 rq5_baseline_classes <- factor(rep(rq5_majority_class, length(rq5_test_classes)),
                                levels = levels(rq5_train_classes))
 rq5_baseline.cm <- caret::confusionMatrix(data = rq5_baseline_classes,
                                          reference = rq5_test_classes)
-
+# dataframe with all the results so access later 
 rq5_comparison <- data.frame(
   Model = c("Baseline", "KNN"),
   Accuracy = c(mean(rq5_baseline_classes == rq5_test_classes),
@@ -3752,8 +3785,8 @@ An anticipated problem from these findings, however, is that they will be hard t
 ```{r}
 #| label: rq5-correlations
 #| title: Correlation Matrix of Performance Statistics
-#| fig-width: 10
-#| fig-height: 6
+#| fig-width: 13
+#| fig-height: 13
 
 rq5_cor <- cor(rq5_eda %>%
   dplyr::select(-athlete_id, -athlete_position_name, -minutes))
@@ -3775,20 +3808,23 @@ ggplot(rq5_cor_df, aes(x = Var1, y = Var2, fill = Freq)) +
                        limits = c(-1, 1)) +
   scale_y_discrete(limits = rev) +
   coord_equal() +
-  labs(x = NULL, y = NULL, fill = "Correlation") +
-  theme(
-    axis.text.x = element_text(angle = 45, hjust = 1),
-    axis.text = element_text(size = 11),
-    panel.grid = element_blank(),
-    legend.position = "right"
-  )
+  labs(x = NULL, y = NULL, fill = "Correlation") + 
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        panel.grid = element_blank(),
+        legend.position = "right")
+  # theme(
+  #   axis.text.x = element_text(angle = 45, hjust = 1),
+  #   axis.text = element_text(size = 11),
+  #   panel.grid = element_blank(),
+  #   legend.position = "right"
+  # )
 ```
 
 ```{r}
 #| label: rq5-tree-importance
 #| title: Exploratory Tree To Help with Feature Selection
 #| fig-width: 6.5
-#| fig-height: 3.5
+#| fig-height: 6
 
 ggplot(rq5_importance, aes(x = reorder(Variable, Importance),
                            y = Importance, fill = Selected)) +
